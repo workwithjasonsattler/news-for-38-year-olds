@@ -6872,7 +6872,7 @@
     el.className = "onboarding";
     el.id = "onboarding";
     el.innerHTML = `
-      <div class="ob-wordmark">SOURCE!</div>
+      <div class="ob-wordmark">SOURCE<span class="ob-bang">!</span></div>
       <div class="ob-rule"></div>
       <h1>Take Back Your Morning</h1>
       <p class="ob-lede">This is the news app you check first.</p>
@@ -6959,7 +6959,7 @@
     if (!el) return;
     const st = { step: 1, packs: new Set(), packList: [], view: getReadDisplay(), supported: new Set(), supportPublic: false, registry: [], filter: "" };
     el.classList.add("ob-scroll");
-    el.innerHTML = `<div class="ob-wordmark">SOURCE!</div><div class="ob-rule"></div><p>Loading…</p>`;
+    el.innerHTML = `<div class="ob-wordmark">SOURCE<span class="ob-bang">!</span></div><div class="ob-rule"></div><p>Loading…</p>`;
     try {
       const [official, publicList, registry] = await Promise.all([
         api("/api/mixes/official").catch(() => []),
@@ -6981,7 +6981,7 @@
   function renderObStep(st) {
     const el = document.getElementById("onboarding");
     if (!el) return;
-    const head = `<div class="ob-wordmark">SOURCE!</div><div class="ob-rule"></div><div class="ob-step">Step ${st.step} of 3</div>`;
+    const head = `<div class="ob-wordmark">SOURCE<span class="ob-bang">!</span></div><div class="ob-rule"></div><div class="ob-step">Step ${st.step} of 3</div>`;
     let body = "";
     if (st.step === 1) {
       body = `<h1>Pick a few packs to start</h1>
