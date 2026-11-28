@@ -7333,7 +7333,13 @@
     try {
       const r = await api(`/api/story-talk?link=${encodeURIComponent(b.dataset.link)}`);
       if (r.unavailable) out.innerHTML = `<div class="story-talk-note">Bluesky isn\u2019t answering right now. Try again in a minute.</div>`;
-      else if (!(r.posts || []).length) out.innerHTML = `<div class="story-talk-note">No one on Bluesky has linked this story yet.</div>`;
+      else if (!(r.posts || []).length) {
+        // Empty state only: offer a private note (the sheet opens with "Just me, on this device"
+        // preselected). Reuses the Note button's own payload when it is on the row.
+        const sib = holder.parentElement.querySelector(".did-read-btn[data-dr]:not(.story-talk-add)");
+        const payload = sib ? sib.dataset.dr : JSON.stringify({ link: b.dataset.link, headline: "", outlet: "" });
+        out.innerHTML = `<div class="story-talk-note">No one on Bluesky has linked this story yet. Add a note of your own.</div><button type="button" class="did-read-btn story-talk-add" data-dr='${escapeHtml(payload)}'>\u270e Add a note</button>`;
+      }
       else out.innerHTML = `<div class="story-talk-note">On Bluesky, newest first. Names and words only.</div>` + r.posts.map(p => `
         <div class="story-talk-post"><a class="story-talk-who" href="${escapeHtml(p.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(p.name)} <span>@${escapeHtml(p.handle)}</span></a>${p.text ? `<p>${escapeHtml(p.text)}</p>` : ""}<a class="caption-link" href="${escapeHtml(p.url)}" target="_blank" rel="noopener noreferrer">See it on Bluesky \u2197</a></div>`).join("");
     } catch (_) { out.innerHTML = `<div class="story-talk-note">Couldn\u2019t reach the lookup. Try again in a minute.</div>`; }
