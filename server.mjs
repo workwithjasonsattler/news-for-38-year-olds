@@ -1906,6 +1906,8 @@ app.get("/api/story-talk", async (req, res) => {
     for (const p of posts) {
       const a = p.author || {};
       if (!a.did || !a.handle || seen.has(a.did)) continue;
+      // SOURCE!'s own headline bot posts links to new stories; that is not a conversation.
+      if (BLUESKY_BOT_HANDLE && normalizeHandle(a.handle).toLowerCase() === BLUESKY_BOT_HANDLE.toLowerCase()) continue;
       if ((a.labels || []).some((l) => l.val === "!no-unauthenticated")) continue;
       if ((p.labels || []).some((l) => TALK_SKIP_LABELS.has(l.val))) continue;
       const rkey = String(p.uri || "").split("/").pop();
