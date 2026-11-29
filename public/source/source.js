@@ -4481,7 +4481,12 @@
             <input type="file" id="opmlFile" accept=".opml,.xml,text/xml,application/xml,text/x-opml" hidden>
           </div>`;
       } else {
-        rightHtml += `<p class="sources-signin-hint">Sign in (on the You tab) to add your own RSS feeds.</p>`;
+        rightHtml += `<p class="sources-signin-hint">Sign in (on the You tab) to add your own RSS feeds.</p>
+          <div class="opml-import">
+            <div class="opml-title">Bring your feeds from another reader</div>
+            <div class="opml-sub">Export an OPML file from Feedly, Inoreader, NetNewsWire or another reader. You'll sign in first, then choose the file.</div>
+            <button class="btn" id="opmlImportSignedOutBtn" type="button">Import from another reader</button>
+          </div>`;
       }
 
       // ----- RIGHT: registry browsing. On desktop this list gets a
@@ -4533,6 +4538,8 @@
       wireSpraysShelf();
       wireQuickAddFeed();
     wireOpmlImport();
+    const opmlOut = document.getElementById("opmlImportSignedOutBtn");
+    if (opmlOut) opmlOut.addEventListener("click", () => openImportSheet());
       wireYourSpraysSection();
       wireSourcesArea1();
 
@@ -6931,7 +6938,7 @@
       <div class="ob-label">Let’s get started</div>
       <button class="ob-btn" id="obStart">Just dig in<span class="ob-btn-sub">Start reading, edit later</span></button>
       <button class="ob-btn secondary" id="obCustom">Customize a bit<span class="ob-btn-sub">Build a feed just for you</span></button>
-      <button class="ob-btn secondary" id="obOwn">Nerd out<span class="ob-btn-sub">Customize everything</span></button>
+      <button class="ob-btn secondary" id="obOwn">Set it up myself<span class="ob-btn-sub">Import feeds, add sites, browse Packs</span></button>
       <a href="#" class="ob-whats-this" id="obWhatsThis">What's this?</a>
     `;
     document.body.appendChild(el);
