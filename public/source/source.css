@@ -1615,7 +1615,7 @@ body[data-layout="desktop"] .sources-two-col .sources-browse-list {
 .onboarding .ob-rule {
   width: 46px;
   height: 3px;
-  background: var(--accent);
+  background: var(--live);
   border-radius: 2px;
   margin-bottom: 30px;
   transform: rotate(-1.5deg);
@@ -1653,6 +1653,20 @@ body[data-layout="desktop"] .sources-two-col .sources-browse-list {
 }
 
 .ob-btn.secondary { background: transparent; color: var(--ink); }
+
+/* Orange accents on the first screen (layout and copy unchanged). The primary
+   button uses --live-ink (about 5.7:1 with white) because its label is small
+   type; brand orange (--live) is used only for the top bar, the rule and the "!". */
+.onboarding::before {
+  content: "";
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 6px;
+  background: var(--live);
+}
+.onboarding .ob-wordmark .ob-bang { color: var(--live); }
+.ob-btn:not(.secondary) { background: var(--live-ink); border-color: var(--live-ink); color: #fff; }
+.ob-btn:not(.secondary) .ob-btn-sub { opacity: 0.88; }
 
 .ob-btn-sub {
   display: block;
