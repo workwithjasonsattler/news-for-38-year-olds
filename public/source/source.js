@@ -1987,8 +1987,9 @@
       }
       elOF.innerHTML += ` <button type="button" class="caption-link" id="oldestToggle">Read oldest first</button>`;
     }
-    if (!relevanceActive()) return;
     const el = document.getElementById("readPromiseCaption");
+    if (el && top5Active()) el.innerHTML += " Top 5 first: one story from each of the topics most of your sources cover.";
+    if (!relevanceActive()) return;
     if (el) el.innerHTML = el.innerHTML.replace("Sorted by time.", "Sorted by relevance: stories your sources agree on come first.");
   }
   function refreshFeedCaptionBase() {
@@ -2617,6 +2618,9 @@
   // items never count toward "biggest".
   // ---------------------------------------------------------------
   let relevanceOn = false;
+  // Top 5: reader-chosen, off by default, remembered on this device only.
+  let top5On = false;
+  try { top5On = localStorage.getItem("source_top5_on") === "1"; } catch (_) {}
   // The shared list layer: every Read view that draws one flat list (Classic,
   // plus Headlines Only, Expanded and Scroll on a phone or Scroll on desktop)
   // builds it from readEntries(), so Top sources, relevance groups and fold
@@ -2713,13 +2717,16 @@
   }
   // Entries for the Classic renderers: group headers + rows. Same entry shape
   // as foldEntriesFor, plus { role: "group" } header rows.
-  function relevanceEntries(shown) {
+  function relPoolFor(shown) {
     let pool = shown.filter(d => relIsClusterable(d) && dispatchIsNew(d));
     if (pool.length < 12) {
       const cutoff = Date.now() - 24 * 3600 * 1000;
       pool = shown.filter(d => relIsClusterable(d) && new Date(d.date || 0).getTime() >= cutoff);
     }
-    pool = pool.slice(0, 400);
+    return pool.slice(0, 400);
+  }
+  function relevanceEntries(shown) {
+    const pool = relPoolFor(shown);
     const res = relCluster(pool);
     const entries = [];
     res.clusters.forEach(c => {
@@ -2751,7 +2758,33 @@
     }
     return { top, rest };
   }
+  // ----- Top 5: the five groups covered by the most of the reader's own sources -----
+  // Same clustering and printed rule as Sort by relevance. One story per group
+  // (the newest), the group's outlets named, no counts. Groups are already ordered
+  // by how many different outlets cover them, then by newest story.
+  const TOP5_MAX = 5;
+  function top5Active() { return top5On && relevanceAvailable(); }
+  function top5Entries(shown) {
+    const res = relCluster(relPoolFor(shown));
+    const reps = new Set();
+    const body = [];
+    res.clusters.slice(0, TOP5_MAX).forEach(c => {
+      const lead = c.items.slice().sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0))[0];
+      reps.add(lead);
+      body.push({ role: "group", label: c.label, outlets: c.outlets });
+      body.push({ d: lead, role: "normal" });
+    });
+    if (!body.length) return { entries: [{ role: "group", plain: true, label: "Top 5: nothing is covered by two or more of your sources right now." }], reps };
+    return { entries: [{ role: "group", plain: true, label: "Top 5 \u00b7 most covered by your sources" }].concat(body), reps };
+  }
   function readEntries(shown, foldOn) {
+    if (!top5Active() || oldestFirstActive()) return readEntriesBase(shown, foldOn);
+    const t5 = top5Entries(shown);
+    const base = readEntriesBase(shown.filter(d => !t5.reps.has(d)), foldOn);
+    const sep = base.length && base[0].role === "group" ? [] : [{ role: "group", plain: true, label: "Everything else, newest first" }];
+    return t5.entries.concat(sep, base);
+  }
+  function readEntriesBase(shown, foldOn) {
     // Oldest first is plain on purpose: no top section, folds or relevance groups.
     if (oldestFirstActive()) return shown.map(d => ({ d, role: "normal" }));
     if (foldOn === undefined) foldOn = true;
@@ -2780,6 +2813,15 @@
     const names = e.outlets.slice(0, 5).map(escapeHtml).join(", ") + (e.outlets.length > 5 ? " and others" : "");
     return `<div class="rel-group"><div class="rel-group-label">${escapeHtml(e.label)}</div><div class="rel-group-outlets">${names}</div></div>`;
   }
+  function setTop5(on) {
+    top5On = !!on;
+    try { localStorage.setItem("source_top5_on", top5On ? "1" : "0"); } catch (_) {}
+    const sw = document.getElementById("topFiveSwitch");
+    if (sw) sw.setAttribute("aria-checked", top5On ? "true" : "false");
+    refreshFeedCaption();
+    if (activeTab !== "read" || !Array.isArray(lastShown) || !lastShown.length) return;
+    getTrendingLinks().then(t => { if (activeTab === "read") renderReadBody(lastShown, t); });
+  }
   function setRelevance(on) {
     relevanceOn = !!on;
     const sw = document.getElementById("relSwitch");
@@ -2797,6 +2839,16 @@
       const raw = localStorage.getItem(LIVE_LAST_SEEN_KEY);
       lastSeenAt = raw ? Number(raw) : null;
       lastSeenRead = true;
+    }
+    const tog5 = document.getElementById("topFiveToggle");
+    if (tog5) {
+      tog5.hidden = !relevanceAvailable();
+      if (!tog5.dataset.wired) {
+        tog5.dataset.wired = "1";
+        tog5.addEventListener("click", () => setTop5(!top5On));
+      }
+      const sw5 = document.getElementById("topFiveSwitch");
+      if (sw5) sw5.setAttribute("aria-checked", top5Active() ? "true" : "false");
     }
     const tog = document.getElementById("relToggle");
     const canRel = relevanceAvailable();

@@ -3132,6 +3132,10 @@ body:not([data-layout="desktop"]).kb-open .tab-bar { display: none; }
   color: var(--ink);
 }
 .rel-toggle[hidden] { display: none; }
+/* Two switches in the strip: let the strip wrap to a second row on narrow phones. */
+.live-strip { flex-wrap: wrap; }
+#topFiveToggle { margin-left: auto; }
+#topFiveToggle ~ #relToggle { margin-left: 4px; }
 .rel-switch {
   position: relative;
   width: 40px;
