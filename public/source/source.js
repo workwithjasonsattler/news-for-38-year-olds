@@ -1988,7 +1988,7 @@
       elOF.innerHTML += ` <button type="button" class="caption-link" id="oldestToggle">Read oldest first</button>`;
     }
     const el = document.getElementById("readPromiseCaption");
-    if (el && top5Active()) el.innerHTML += " Top 5 first: one story from each of the topics most of your sources cover.";
+    if (el && top5Active()) el.innerHTML += " Top Stories first: up to " + topN + " topics most of your sources cover.";
     if (!relevanceActive()) return;
     if (el) el.innerHTML = el.innerHTML.replace("Sorted by time.", "Sorted by relevance: stories your sources agree on come first.");
   }
@@ -2619,8 +2619,9 @@
   // ---------------------------------------------------------------
   let relevanceOn = false;
   // Top 5: reader-chosen, off by default, remembered on this device only.
-  let top5On = false;
-  try { top5On = localStorage.getItem("source_top5_on") === "1"; } catch (_) {}
+  // Top Stories: on for everyone at 3, reader sets 0-10, remembered on this device only.
+  let topN = 3;
+  try { const v = localStorage.getItem("source_topstories_n"); if (v !== null && v !== "") topN = Math.max(0, Math.min(10, parseInt(v, 10) || 0)); } catch (_) {}
   // The shared list layer: every Read view that draws one flat list (Classic,
   // plus Headlines Only, Expanded and Scroll on a phone or Scroll on desktop)
   // builds it from readEntries(), so Top sources, relevance groups and fold
@@ -2763,19 +2764,20 @@
   // (the newest), the group's outlets named, no counts. Groups are already ordered
   // by how many different outlets cover them, then by newest story.
   const TOP5_MAX = 5;
-  function top5Active() { return top5On && relevanceAvailable(); }
+  function top5Active() { return topN > 0 && relevanceAvailable(); }
   function top5Entries(shown) {
     const res = relCluster(relPoolFor(shown));
     const reps = new Set();
     const body = [];
-    res.clusters.slice(0, TOP5_MAX).forEach(c => {
+    res.clusters.slice(0, topN).forEach(c => {
       const lead = c.items.slice().sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0))[0];
       reps.add(lead);
-      body.push({ role: "group", label: c.label, outlets: c.outlets });
-      body.push({ d: lead, role: "normal" });
+      const leadOutlet = (lead.outlet || lead.source || "").trim();
+      const also = (c.outlets || []).filter(o => o && o !== leadOutlet).slice(0, 3);
+      body.push({ d: lead, role: "normal", top: true, also });
     });
-    if (!body.length) return { entries: [{ role: "group", plain: true, label: "Top 5: nothing is covered by two or more of your sources right now." }], reps };
-    return { entries: [{ role: "group", plain: true, label: "Top 5 \u00b7 most covered by your sources" }].concat(body), reps };
+    if (!body.length) return { entries: [{ role: "group", plain: true, label: "Top Stories: nothing is covered by two or more of your sources right now." }], reps };
+    return { entries: [{ role: "group", plain: true, label: "Top Stories \u00b7 covered by the most of your sources" }].concat(body), reps };
   }
   function readEntries(shown, foldOn) {
     if (!top5Active() || oldestFirstActive()) return readEntriesBase(shown, foldOn);
@@ -2813,11 +2815,10 @@
     const names = e.outlets.slice(0, 5).map(escapeHtml).join(", ") + (e.outlets.length > 5 ? " and others" : "");
     return `<div class="rel-group"><div class="rel-group-label">${escapeHtml(e.label)}</div><div class="rel-group-outlets">${names}</div></div>`;
   }
-  function setTop5(on) {
-    top5On = !!on;
-    try { localStorage.setItem("source_top5_on", top5On ? "1" : "0"); } catch (_) {}
-    const sw = document.getElementById("topFiveSwitch");
-    if (sw) sw.setAttribute("aria-checked", top5On ? "true" : "false");
+  function setTopN(n) {
+    topN = Math.max(0, Math.min(10, n | 0));
+    try { localStorage.setItem("source_topstories_n", String(topN)); } catch (_) {}
+    const out = document.getElementById("topNum"); if (out) out.textContent = String(topN);
     refreshFeedCaption();
     if (activeTab !== "read" || !Array.isArray(lastShown) || !lastShown.length) return;
     getTrendingLinks().then(t => { if (activeTab === "read") renderReadBody(lastShown, t); });
@@ -2840,15 +2841,15 @@
       lastSeenAt = raw ? Number(raw) : null;
       lastSeenRead = true;
     }
-    const tog5 = document.getElementById("topFiveToggle");
-    if (tog5) {
-      tog5.hidden = !relevanceAvailable();
-      if (!tog5.dataset.wired) {
-        tog5.dataset.wired = "1";
-        tog5.addEventListener("click", () => setTop5(!top5On));
+    const stp = document.getElementById("topStepper");
+    if (stp) {
+      stp.hidden = !relevanceAvailable();
+      if (!stp.dataset.wired) {
+        stp.dataset.wired = "1";
+        document.getElementById("topMinus").addEventListener("click", () => setTopN(topN - 1));
+        document.getElementById("topPlus").addEventListener("click", () => setTopN(topN + 1));
       }
-      const sw5 = document.getElementById("topFiveSwitch");
-      if (sw5) sw5.setAttribute("aria-checked", top5Active() ? "true" : "false");
+      const out = document.getElementById("topNum"); if (out) out.textContent = String(topN);
     }
     const tog = document.getElementById("relToggle");
     const canRel = relevanceAvailable();
@@ -3527,17 +3528,18 @@
     main.innerHTML = `<div class="mc-list">` + readEntries(shown).map(e => {
       if (e.role === "group") return relGroupHtml(e);
       const d = e.d;
-      const isHero = scroll ? !!d.link : (!heroDispatch && !!d.link);
-      if (isHero) { if (!heroDispatch) heroDispatch = d; heroList.push(d); }
+      const isTop = !!e.top;
+      const isHero = isTop ? !!d.link : (scroll ? !!d.link : (!heroDispatch && !!d.link));
+      if (isHero) { if (!heroDispatch && !isTop) heroDispatch = d; heroList.push(d); }
       const id = escapeHtml(String(d.id));
       const title = escapeHtml(d.title || d.headline || "");
       const outlet = escapeHtml(d.outlet || d.source || "");
       const excerpt = (d.excerpt || "").trim().slice(0, 600);
       const support = tipSubscribeInfo(d);
       const rowHtml = `
-        <div class="mc-row${mobileClassicSeen.has(String(d.id)) ? " seen" : ""}" data-id="${id}">
+        <div class="mc-row${mobileClassicSeen.has(String(d.id)) ? " seen" : ""}${isTop ? " mc-top" : ""}" data-id="${id}">
           <button type="button" class="mc-head" aria-expanded="false">
-            <span class="mc-meta"><span class="mc-source">${outlet}</span><span class="mc-time">${relTime(d.date)}</span></span>
+            <span class="mc-meta"><span class="mc-source">${outlet}${isTop && e.also && e.also.length ? " + " + e.also.map(escapeHtml).join(", ") : ""}</span><span class="mc-time">${relTime(d.date)}</span></span>
             <span class="mc-title">${newDotHtml(d)}${title}</span>
           </button>
           ${tuneButton(d, "mc-more")}
@@ -3604,7 +3606,7 @@
     wireSaveButtons(main);
     wireStoryShareButtons(main);
     main.querySelector(".mc-list")?.insertAdjacentHTML("beforeend", readFootnoteHtml());
-    if (scroll) loadScrollHeroes(main, heroList);
+    if (scroll || heroList.length) loadScrollHeroes(main, heroList);
     else loadHeroImage(heroDispatch);
   }
 
@@ -7750,6 +7752,33 @@
     }
   }
 
+  // Floating nav + header that slides away while reading down (phone layout only).
+  // Find and View stay reachable as two small pills; scrolling up brings it all back.
+  function initChrome() {
+    const mk = (id, label, cls, target) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.id = id; b.className = "float-pill " + cls; b.textContent = label;
+      b.addEventListener("click", () => { document.body.classList.remove("hdr-hidden"); const t = document.getElementById(target); if (t) t.click(); });
+      document.body.appendChild(b);
+    };
+    mk("floatFind", "Find", "float-find", "searchBtn");
+    mk("floatView", "View", "float-view", "viewMenuBtn");
+    let last = window.scrollY || 0;
+    window.addEventListener("scroll", () => {
+      if (document.body.dataset.layout === "desktop" || activeTab !== "read") { document.body.classList.remove("hdr-hidden"); return; }
+      const y = window.scrollY || 0;
+      if (y > last + 8 && y > 120) document.body.classList.add("hdr-hidden");
+      else if (y < last - 8 || y < 60) document.body.classList.remove("hdr-hidden");
+      last = y;
+    }, { passive: true });
+    // One-time note: Read now starts with Top Stories.
+    try {
+      if (!localStorage.getItem("source_topstories_note")) {
+        localStorage.setItem("source_topstories_note", "1");
+        if (localStorage.getItem(LIVE_LAST_SEEN_KEY)) setTimeout(() => toast("Read now starts with Top Stories. Change the number, or set it to 0, in the strip."), 2500);
+      }
+    } catch (_) {}
+  }
   function initSearch() {
     const btn = document.getElementById("searchBtn");
     const header = document.querySelector(".source-header");
@@ -7954,6 +7983,7 @@
 
     initSearch();
     initGetAppStrip();
+    initChrome();
 
     const feedsBtn = document.getElementById("feedsBtn");
     if (feedsBtn) feedsBtn.addEventListener("click", () => openYourFeedScreen());
