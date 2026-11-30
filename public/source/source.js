@@ -767,6 +767,12 @@
     }
   })();
 
+  const TAB_ICONS = {
+    read: '<svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.5c3-1.2 6-1.2 9 .6 3-1.8 6-1.8 9-.6V19c-3-1.2-6-1.2-9 .6-3-1.8-6-1.8-9-.6z M12 6.1V19.6"/></svg>',
+    videos: '<svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M10 8.5l6 3.5-6 3.5z"/></svg>',
+    buzz: '<svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>',
+    you: '<svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c1-4 4-6 8-6s7 2 8 6"/></svg>'
+  };
   const TABS = [
     { key: "read", label: "READ", prompt: ">" },
     { key: "videos", label: "PLAY", prompt: ">" },
@@ -785,7 +791,7 @@
       const isActive = t.key === activeTab || (t.key === "you" && YOU_TAB_SCREENS.includes(activeTab));
       return `
       <button class="tab-btn${isActive ? " active" : ""}" data-tab="${t.key}">
-        <span class="tab-prompt">${t.prompt}</span>${t.label}
+        <span class="tab-prompt">${t.prompt}</span>${TAB_ICONS[t.key] || ""}${t.label}
       </button>`;
     }).join("");
     bar.querySelectorAll(".tab-btn").forEach(btn => {
@@ -1988,7 +1994,8 @@
       elOF.innerHTML += ` <button type="button" class="caption-link" id="oldestToggle">Read oldest first</button>`;
     }
     const el = document.getElementById("readPromiseCaption");
-    if (el && top5Active()) el.innerHTML += " Top Stories first: up to " + topN + " topics most of your sources cover.";
+    if (el && top5Active()) el.innerHTML += " \u00b7 Top Stories first: up to " + topN + " topics most of your sources cover.";
+    else if (el && topN === 0 && relevanceAvailable()) el.innerHTML += ` \u00b7 <button type="button" class="caption-link" id="topOnBtn">Turn Top Stories on</button>`;
     if (!relevanceActive()) return;
     if (el) el.innerHTML = el.innerHTML.replace("Sorted by time.", "Sorted by relevance: stories your sources agree on come first.");
   }
@@ -2777,7 +2784,7 @@
       body.push({ d: lead, role: "normal", top: true, also });
     });
     if (!body.length) return { entries: [{ role: "group", plain: true, label: "Top Stories: nothing is covered by two or more of your sources right now." }], reps };
-    return { entries: [{ role: "group", plain: true, label: "Top Stories \u00b7 covered by the most of your sources" }].concat(body), reps };
+    return { entries: [{ role: "group", stepper: true }].concat(body), reps };
   }
   function readEntries(shown, foldOn) {
     if (!top5Active() || oldestFirstActive()) return readEntriesBase(shown, foldOn);
@@ -2811,6 +2818,7 @@
     return `<div class="read-footnote">* ${c.defs.map(capWord).join(", ")} is muted by default${onVideos ? (onPodcasts() ? " in episode titles" : " in video titles") : ""}. <button type="button" class="caption-link" id="readFootnoteLink">See or turn off</button></div>`;
   }
   function relGroupHtml(e) {
+    if (e.stepper) return `<div class="rel-group plain top-head"><div class="top-head-row"><div class="rel-group-label top-head-title">Top Stories</div><span class="top-step"><button type="button" class="top-step-btn" data-topdelta="-1" aria-label="Show fewer Top Stories">\u2212</button><span class="top-num" aria-live="polite">${topN}</span><button type="button" class="top-step-btn" data-topdelta="1" aria-label="Show more Top Stories">+</button></span></div><div class="top-head-sub">Covered by the most of your sources \u00b7 not personal yet</div></div>`;
     if (e.plain) return `<div class="rel-group plain"><div class="rel-group-label">${escapeHtml(e.label)}</div></div>`;
     const names = e.outlets.slice(0, 5).map(escapeHtml).join(", ") + (e.outlets.length > 5 ? " and others" : "");
     return `<div class="rel-group"><div class="rel-group-label">${escapeHtml(e.label)}</div><div class="rel-group-outlets">${names}</div></div>`;
@@ -2818,7 +2826,6 @@
   function setTopN(n) {
     topN = Math.max(0, Math.min(10, n | 0));
     try { localStorage.setItem("source_topstories_n", String(topN)); } catch (_) {}
-    const out = document.getElementById("topNum"); if (out) out.textContent = String(topN);
     refreshFeedCaption();
     if (activeTab !== "read" || !Array.isArray(lastShown) || !lastShown.length) return;
     getTrendingLinks().then(t => { if (activeTab === "read") renderReadBody(lastShown, t); });
@@ -3539,7 +3546,7 @@
       const rowHtml = `
         <div class="mc-row${mobileClassicSeen.has(String(d.id)) ? " seen" : ""}${isTop ? " mc-top" : ""}" data-id="${id}">
           <button type="button" class="mc-head" aria-expanded="false">
-            <span class="mc-meta"><span class="mc-source">${outlet}${isTop && e.also && e.also.length ? " + " + e.also.map(escapeHtml).join(", ") : ""}</span><span class="mc-time">${relTime(d.date)}</span></span>
+            <span class="mc-meta"><span class="mc-source">${outlet}${isTop && e.also && e.also.length ? " \u00b7 also " + e.also.map(escapeHtml).join(", ") : ""}</span><span class="mc-time">${relTime(d.date)}</span></span>
             <span class="mc-title">${newDotHtml(d)}${title}</span>
           </button>
           ${tuneButton(d, "mc-more")}
@@ -7761,6 +7768,11 @@
       b.addEventListener("click", () => { document.body.classList.remove("hdr-hidden"); const t = document.getElementById(target); if (t) t.click(); });
       document.body.appendChild(b);
     };
+    document.addEventListener("click", ev => {
+      const b = ev.target.closest && ev.target.closest("[data-topdelta], #topOnBtn");
+      if (!b) return;
+      setTopN(b.id === "topOnBtn" ? 3 : topN + parseInt(b.dataset.topdelta, 10));
+    });
     mk("floatFind", "Find", "float-find", "searchBtn");
     mk("floatView", "View", "float-view", "viewMenuBtn");
     let last = window.scrollY || 0;
