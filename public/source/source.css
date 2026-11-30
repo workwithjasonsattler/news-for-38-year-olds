@@ -3500,3 +3500,8 @@ body:not([data-layout="desktop"]) .tab-ico { display: block; width: 22px; height
 body:not([data-layout="desktop"]) .tab-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; }
 body:not([data-layout="desktop"]) .tab-btn.active { box-shadow: none; margin: 6px 4px; border-radius: 24px; background: rgba(255, 62, 29, 0.14); }
 #relToggle { margin-left: auto; }
+
+/* nav sits lower; --nav-gap is the one number to tune */
+:root { --nav-gap: max(6px, calc(var(--safe-bottom) - 20px)); }
+body:not([data-layout="desktop"]) .tab-bar { bottom: var(--nav-gap); }
+.top-unit { font-size: 12px; color: var(--ink-muted); margin: 0 4px 0 -2px; }
