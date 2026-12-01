@@ -3020,6 +3020,7 @@
   }
   function renderReadBody(shown, trendingLinks) {
     renderReadBodyCore(shown, trendingLinks);
+    maybeStoriesRow();
     maybeFirstSessionCard();
   }
   function renderReadBodyCore(shown, trendingLinks) {
@@ -5972,6 +5973,93 @@
     if (!tb) return;
     try { const sx = JSON.parse(tb.dataset.tune); if (sx && sx.source_type !== "custom") bumpRead(sx.outlet); } catch (_) {}
   }, true);
+
+
+  // ---------------------------------------------------------------
+  // Stories row: the reader's Top sources as a row of tiles above the Read
+  // list on phones (like the Substack app's top row). Tiles are the existing
+  // per-source "top" mode, so nothing new is stored on the server. Order is
+  // latest post first and is printed under the row. The orange dot means that
+  // source posted something since you last opened its tile; the seen times are
+  // kept on this device only (localStorage). Tapping a tile opens a sheet of
+  // that source's recent stories, newest first. No counts anywhere.
+  // ---------------------------------------------------------------
+  const STORY_SEEN_KEY = "source_story_seen";
+  const STORY_TILE_COLORS = ["#2E5F82", "#6b4f9a", "#1f7a6b", "#8a4a2a", "#3d4655", "#7a3f63"];
+  function storySeenMap() {
+    try { const o = JSON.parse(localStorage.getItem(STORY_SEEN_KEY) || "{}"); return o && typeof o === "object" ? o : {}; } catch (_) { return {}; }
+  }
+  function storySeenWrite(o) { try { localStorage.setItem(STORY_SEEN_KEY, JSON.stringify(o)); } catch (_) {} }
+  function storyInitials(name) {
+    const w = String(name || "").replace(/^the\s+/i, "").split(/[\s\-\u2014]+/).filter(Boolean);
+    if (!w.length) return "?";
+    return (w.length === 1 ? w[0].slice(0, 2) : w[0][0] + w[1][0]).toUpperCase();
+  }
+  function storyTileColor(name) {
+    let h = 0;
+    for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return STORY_TILE_COLORS[h % STORY_TILE_COLORS.length];
+  }
+  function storiesForOutlet(wire, outlet) {
+    const regs = muteRegexes();
+    return wire
+      .filter(d => (d.outlet || d.source || "").trim() === outlet)
+      .filter(d => !regs.length || !mutedWordsIn(d, regs).length)
+      .sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
+  }
+  async function maybeStoriesRow() {
+    try {
+      if (activeTab !== "read" || getLayoutMode() === "desktop") return;
+      const main = document.getElementById("main");
+      if (!main || document.getElementById("storiesRow") || document.querySelector(".onboarding")) return;
+      const names = topPublicationNames();
+      const wire = names.length ? await topPublicationWire() : [];
+      if (activeTab !== "read" || document.getElementById("storiesRow") || !document.getElementById("main")) return;
+      const seen = storySeenMap();
+      let changed = false;
+      const tiles = names.map((o) => {
+        const list = storiesForOutlet(wire, o);
+        const newest = list.length ? new Date(list[0].date || 0).getTime() : 0;
+        if (newest && seen[o] == null) { seen[o] = newest; changed = true; } // first time: nothing is "new" yet
+        return { o, newest, isNew: !!(newest && seen[o] != null && newest > seen[o]) };
+      });
+      if (changed) storySeenWrite(seen);
+      tiles.sort((a, b) => b.newest - a.newest);
+      const tileHtml = tiles.map(t => `<button type="button" class="story-tile" data-outlet="${escapeHtml(t.o)}" aria-label="${escapeHtml(t.o)}${t.isNew ? ", new stories" : ""}"><span class="story-tile-box" style="background:${storyTileColor(t.o)}">${escapeHtml(storyInitials(t.o))}${t.isNew ? `<span class="story-dot" aria-hidden="true"></span>` : ""}</span><span class="story-tile-name">${escapeHtml(t.o)}</span></button>`).join("");
+      const el = document.createElement("div");
+      el.id = "storiesRow";
+      el.className = "stories-row";
+      el.innerHTML = `
+        <div class="stories-tiles">${tileHtml}<button type="button" class="story-tile story-add" id="storyAdd" aria-label="Add top sources"><span class="story-tile-box story-add-box">+</span><span class="story-tile-name">Add</span></button></div>
+        <div class="stories-cap">${tiles.length ? "Top sources, latest post first. An orange dot means something new since you last opened it." : "Pick the sources you read first. They stay here, one tap away."}</div>`;
+      main.insertAdjacentElement("afterbegin", el);
+      el.querySelector("#storyAdd").addEventListener("click", () => openTopPicker());
+      el.querySelectorAll(".story-tile[data-outlet]").forEach(b => b.addEventListener("click", () => openStorySheet(b.dataset.outlet)));
+    } catch (e) { /* the row is a nicety; never break Read */ }
+  }
+  function closeStorySheet() { const el = document.getElementById("storySheetOverlay"); if (el) el.remove(); }
+  async function openStorySheet(outlet) {
+    closeStorySheet();
+    const wire = await topPublicationWire();
+    const list = storiesForOutlet(wire, outlet).slice(0, 8);
+    const seen = storySeenMap();
+    if (list.length) { seen[outlet] = new Date(list[0].date || 0).getTime(); storySeenWrite(seen); }
+    const support = list.map(tipSubscribeInfo).find(Boolean);
+    const lead = list[0] || { outlet, source: outlet };
+    const el = document.createElement("div");
+    el.id = "storySheetOverlay";
+    el.className = "spray-picker-overlay";
+    el.innerHTML = `
+      <div class="spray-picker-card story-sheet">
+        <div class="spray-picker-head">
+          <span class="story-sheet-id"><span class="story-tile-box story-sheet-box" style="background:${storyTileColor(outlet)}">${escapeHtml(storyInitials(outlet))}</span><span><strong>${escapeHtml(outlet)}</strong><span class="story-sheet-sub">Recent stories, newest first</span></span></span>
+          <span class="story-sheet-tools">${support ? `<a class="mc-support" href="${escapeHtml(support.url)}" target="_blank" rel="noopener" aria-label="${escapeHtml(support.label)}">Support</a>` : ""}${tuneButton(lead)}<button class="spray-picker-close" id="storySheetClose" aria-label="Close">\u00d7</button></span>
+        </div>
+        ${list.length ? list.map(d => `<a class="story-sheet-row" href="${escapeHtml(d.link || "#")}" target="_blank" rel="noopener"><span class="story-sheet-title">${escapeHtml(d.headline || d.title || "")}</span><span class="story-sheet-time">${escapeHtml(relTime(d.date))}</span></a>`).join("") : `<p class="top-pub-empty">Nothing from ${escapeHtml(outlet)} in the last few days.</p>`}
+      </div>`;
+    document.body.appendChild(el);
+    el.addEventListener("click", (e) => { if (e.target === el || e.target.closest("#storySheetClose")) { closeStorySheet(); const r = document.getElementById("storiesRow"); if (r) r.remove(); maybeStoriesRow(); } });
+  }
 
   // Edit your top publications: search the registry and tap to add or remove.
   // Same per-source "top" mode the three-dot sheet sets, so nothing new is stored.
