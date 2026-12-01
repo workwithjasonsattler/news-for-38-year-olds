@@ -4263,12 +4263,21 @@ function buildMixRssXml(mix, items) {
     .map((it) => {
       const guid = escapeXml(it.link);
       const pubDate = toRfc822(it.created_at || it.date);
+      // Other readers (Feedly etc.) show only title + age for a single feed and
+      // ignore dc:creator, so a Pack follower can't tell which outlet a story
+      // came from. Lead the title with the outlet (survives truncation) and the
+      // description too, unless the headline already starts with it.
+      const outletName = String(it.outlet || "").trim();
+      const headlineText = String(it.headline ?? "");
+      const hasOutletPrefix = outletName && headlineText.toLowerCase().startsWith(outletName.toLowerCase());
+      const titleText = outletName && !hasOutletPrefix ? `${outletName}: ${headlineText}` : headlineText;
+      const descText = it.excerpt ? (outletName ? `${outletName} — ${it.excerpt}` : it.excerpt) : (outletName ? outletName : "");
       return `    <item>
-      <title>${escapeXml(it.headline)}</title>
+      <title>${escapeXml(titleText)}</title>
       <link>${escapeXml(it.link)}</link>
       <guid isPermaLink="true">${guid}</guid>
       <pubDate>${pubDate}</pubDate>
-      ${it.excerpt ? `<description>${escapeXml(it.excerpt)}</description>` : ""}
+      ${descText ? `<description>${escapeXml(descText)}</description>` : ""}
       ${it.outlet ? `<dc:creator>${escapeXml(it.outlet)}</dc:creator>` : ""}
       ${it.outlet ? `<source>${escapeXml(it.outlet)}</source>` : ""}
     </item>`;
