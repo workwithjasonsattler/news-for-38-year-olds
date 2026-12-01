@@ -2814,7 +2814,20 @@
   }
   // The default mute is disclosed here, at the bottom of the list, instead of
   // in the caption. It links to the Your feed screen, where it can be turned off.
+  // End of the Read list: a plain statement of where the list stops, so the
+  // reader knows they have seen everything the app holds. No button, no count
+  // of "unread", nothing to clear.
+  let readEndInfo = null;
+  function readEndHtml() {
+    if (activeTab !== "read" || !readEndInfo || !readEndInfo.n || oldestFirstActive()) return "";
+    const days = readEndInfo.oldest ? (Date.now() - readEndInfo.oldest) / 86400000 : 0;
+    const span = days < 1 ? "the last day" : `the last ${Math.max(1, Math.round(days))} day${Math.round(days) === 1 ? "" : "s"}`;
+    return `<div class="read-end"><div class="read-end-title">You're caught up.</div><div class="read-end-sub">That's everything from your sources in ${span}. New stories land at the top.</div></div>`;
+  }
   function readFootnoteHtml() {
+    return readEndHtml() + readFootnoteBaseHtml();
+  }
+  function readFootnoteBaseHtml() {
     if (activeTab !== "read" && activeTab !== "videos") return "";
     const c = feedEditCounts();
     const onVideos = activeTab === "videos";
@@ -2881,7 +2894,7 @@
       const newCount = items.filter(dispatchIsNew).length;
       el.hidden = false;
       textEl.textContent = lastSeenAt == null ? "Latest dispatches"
-        : newCount > 0 ? `${newCount} new dispatch${newCount === 1 ? "" : "es"}`
+        : newCount > 0 ? `${newCount} new since you last opened`
         : "You're caught up";
     }
     localStorage.setItem(LIVE_LAST_SEEN_KEY, String(Date.now()));
@@ -3019,6 +3032,8 @@
     } catch (_) {}
   }
   function renderReadBody(shown, trendingLinks) {
+    const dates = shown.map(d => new Date(d.date || 0).getTime()).filter(t => t > 0);
+    readEndInfo = { n: shown.length, oldest: dates.length ? Math.min(...dates) : 0 };
     renderReadBodyCore(shown, trendingLinks);
     maybeStoriesRow();
     maybeFirstSessionCard();
@@ -3716,6 +3731,7 @@
           btn.classList.add("active");
         });
       });
+      feed.insertAdjacentHTML("beforeend", readFootnoteHtml());
       return;
     }
     // Scroll — same list, same order, no new fetch. Roomier treatment
@@ -6009,12 +6025,16 @@
   }
   async function maybeStoriesRow() {
     try {
-      if (activeTab !== "read" || getLayoutMode() === "desktop") return;
+      if (activeTab !== "read") return;
       const main = document.getElementById("main");
-      if (!main || document.getElementById("storiesRow") || document.querySelector(".onboarding")) return;
+      if (!main || main.classList.contains("read-columns") || document.getElementById("storiesRow") || document.querySelector(".onboarding")) return;
+      // Phones and single-column views: top of #main. Desktop two-pane views:
+      // top of the list column, so the grid isn't disturbed.
+      const host = document.getElementById("readerFeed") || main;
       const names = topPublicationNames();
       const wire = names.length ? await topPublicationWire() : [];
       if (activeTab !== "read" || document.getElementById("storiesRow") || !document.getElementById("main")) return;
+      if (!(document.getElementById("readerFeed") || document.getElementById("main"))) return;
       const seen = storySeenMap();
       let changed = false;
       const tiles = names.map((o) => {
@@ -6032,7 +6052,7 @@
       el.innerHTML = `
         <div class="stories-tiles">${tileHtml}<button type="button" class="story-tile story-add" id="storyAdd" aria-label="Add top sources"><span class="story-tile-box story-add-box">+</span><span class="story-tile-name">Add</span></button></div>
         <div class="stories-cap">${tiles.length ? "Top sources, latest post first. An orange dot means something new since you last opened it." : "Pick the sources you read first. They stay here, one tap away."}</div>`;
-      main.insertAdjacentElement("afterbegin", el);
+      host.insertAdjacentElement("afterbegin", el);
       el.querySelector("#storyAdd").addEventListener("click", () => openTopPicker());
       el.querySelectorAll(".story-tile[data-outlet]").forEach(b => b.addEventListener("click", () => openStorySheet(b.dataset.outlet)));
     } catch (e) { /* the row is a nicety; never break Read */ }
