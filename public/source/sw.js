@@ -1,5 +1,5 @@
-const SHELL_CACHE = "source-app-shell-v164";
-const DATA_CACHE = "source-app-data-v164";
+const SHELL_CACHE = "source-app-shell-v165";
+const DATA_CACHE = "source-app-data-v165";
 
 const SHELL_ASSETS = [
   "/source/",

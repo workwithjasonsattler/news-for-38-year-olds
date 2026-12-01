@@ -1994,7 +1994,7 @@
       elOF.innerHTML += ` <button type="button" class="caption-link" id="oldestToggle">Read oldest first</button>`;
     }
     const el = document.getElementById("readPromiseCaption");
-    if (el && top5Active()) el.innerHTML += " \u00b7 Top Stories first: up to " + topN + " topics most of your sources cover.";
+    if (el && top5Active()) el.innerHTML += ` \u00b7 Top Stories on \u00b7 <button type="button" class="caption-link" data-topdelta="-10">Turn off</button>`;
     else if (el && topN === 0 && relevanceAvailable()) el.innerHTML += ` \u00b7 <button type="button" class="caption-link" id="topOnBtn">Turn Top Stories on</button>`;
     if (!relevanceActive()) return;
     if (el) el.innerHTML = el.innerHTML.replace("Sorted by time.", "Sorted by relevance: stories your sources agree on come first.");
@@ -2777,12 +2777,17 @@
     const reps = new Set();
     const body = [];
     res.clusters.slice(0, topN).forEach(c => {
-      const lead = c.items.slice().sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0))[0];
+      const sorted = c.items.slice().sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
+      const lead = sorted[0];
       reps.add(lead);
       const leadOutlet = (lead.outlet || lead.source || "").trim();
       const also = (c.outlets || []).filter(o => o && o !== leadOutlet).slice(0, 3);
       body.push({ d: lead, role: "normal", top: true, also });
+      // The rest of the topic sits right under its lead story, newest first.
+      sorted.slice(1, 5).forEach(o => { reps.add(o); body.push({ d: o, role: "normal", sub: true }); });
     });
+    if (body.length && res.clusters.length > topN && topN < 10) body.push({ role: "group", moreTopics: true });
+    else if (body.length && topN > 3) body.push({ role: "group", moreTopics: true });
     if (!body.length) return { entries: [{ role: "group", plain: true, label: "Top Stories: nothing is covered by two or more of your sources right now." }], reps };
     return { entries: [{ role: "group", stepper: true }].concat(body), reps };
   }
@@ -2818,7 +2823,8 @@
     return `<div class="read-footnote">* ${c.defs.map(capWord).join(", ")} is muted by default${onVideos ? (onPodcasts() ? " in episode titles" : " in video titles") : ""}. <button type="button" class="caption-link" id="readFootnoteLink">See or turn off</button></div>`;
   }
   function relGroupHtml(e) {
-    if (e.stepper) return `<div class="rel-group plain top-head"><div class="top-head-row"><div class="rel-group-label top-head-title">Top Stories</div><span class="top-step"><button type="button" class="top-step-btn" data-topdelta="-1" aria-label="Show fewer Top Stories">\u2212</button><span class="top-num" aria-live="polite">${topN}</span><span class="top-unit">stories</span><button type="button" class="top-step-btn" data-topdelta="1" aria-label="Show more Top Stories">+</button></span></div><div class="top-head-sub">One story from each topic your sources are covering most</div></div>`;
+    if (e.stepper) return `<div class="rel-group plain top-head"><div class="top-head-title">Top Stories</div><div class="top-head-sub">The topics most of your sources are covering</div></div>`;
+    if (e.moreTopics) return `<div class="rel-group plain top-more"><button type="button" class="caption-link top-more-btn" data-topdelta="3">Show more topics</button>${topN > 3 ? ` \u00b7 <button type="button" class="caption-link top-more-btn" data-topdelta="-3">Show fewer</button>` : ""}</div>`;
     if (e.plain) return `<div class="rel-group plain"><div class="rel-group-label">${escapeHtml(e.label)}</div></div>`;
     const names = e.outlets.slice(0, 5).map(escapeHtml).join(", ") + (e.outlets.length > 5 ? " and others" : "");
     return `<div class="rel-group"><div class="rel-group-label">${escapeHtml(e.label)}</div><div class="rel-group-outlets">${names}</div></div>`;
@@ -3544,7 +3550,7 @@
       const excerpt = (d.excerpt || "").trim().slice(0, 600);
       const support = tipSubscribeInfo(d);
       const rowHtml = `
-        <div class="mc-row${mobileClassicSeen.has(String(d.id)) ? " seen" : ""}${isTop ? " mc-top" : ""}" data-id="${id}">
+        <div class="mc-row${mobileClassicSeen.has(String(d.id)) ? " seen" : ""}${isTop ? " mc-top" : ""}${e.sub ? " mc-sub" : ""}" data-id="${id}">
           <button type="button" class="mc-head" aria-expanded="false">
             <span class="mc-meta"><span class="mc-source">${outlet}${isTop && e.also && e.also.length ? " \u00b7 also " + e.also.map(escapeHtml).join(", ") : ""}</span><span class="mc-time">${relTime(d.date)}</span></span>
             <span class="mc-title">${newDotHtml(d)}${title}</span>

@@ -3505,3 +3505,10 @@ body:not([data-layout="desktop"]) .tab-btn.active { box-shadow: none; margin: 6p
 :root { --nav-gap: max(6px, calc(var(--safe-bottom) - 20px)); }
 body:not([data-layout="desktop"]) .tab-bar { bottom: var(--nav-gap); }
 .top-unit { font-size: 12px; color: var(--ink-muted); margin: 0 4px 0 -2px; }
+
+/* Top Stories = topics at the top; the relevance switch is folded into it */
+#relToggle { display: none !important; }
+.rel-group.top-head .top-head-row { display: block; }
+.top-more { padding: 6px 16px 12px; font-size: 14px; }
+.top-more-btn { min-height: 44px; font-size: 14px; font-weight: 700; }
+#main.read-mobile-classic .mc-row.mc-sub { margin-left: 16px; border-left: 3px solid rgba(255, 62, 29, 0.55); }
