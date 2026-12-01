@@ -3542,7 +3542,7 @@
       if (e.role === "group") return relGroupHtml(e);
       const d = e.d;
       const isTop = !!e.top;
-      const isHero = isTop ? !!d.link : (scroll ? !!d.link : (!heroDispatch && !!d.link));
+      const isHero = e.sub ? false : (isTop ? !!d.link : (scroll ? !!d.link : (!heroDispatch && !!d.link)));
       if (isHero) { if (!heroDispatch && !isTop) heroDispatch = d; heroList.push(d); }
       const id = escapeHtml(String(d.id));
       const title = escapeHtml(d.title || d.headline || "");
@@ -3556,7 +3556,7 @@
             <span class="mc-title">${newDotHtml(d)}${title}</span>
           </button>
           ${tuneButton(d, "mc-more")}
-          ${isHero ? `<img class="mc-hero" id="hero-${id}" alt="" onload="this.classList.add('loaded')" onerror="this.remove()">` : ""}
+          ${isHero ? `<img class="mc-hero" id="hero-${id}" alt="" onload="if(this.naturalWidth<120){this.remove()}else{this.classList.add('loaded')}" onerror="this.remove()">` : ""}
           <div class="mc-body" hidden>
             ${d.link ? `<a class="mc-img-link" href="${escapeHtml(d.link)}" target="_blank" rel="noopener"><img class="mc-img" id="thumb-${id}" alt="" ${d.image_url ? `data-src="${escapeHtml(d.image_url)}"` : ""} onload="this.classList.add('loaded')" onerror="this.remove()"></a>` : ""}
             ${excerpt ? `<p class="mc-excerpt">${escapeHtml(excerpt)}</p>` : ""}
