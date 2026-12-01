@@ -2786,8 +2786,8 @@
       // The rest of the topic sits right under its lead story, newest first.
       sorted.slice(1, 5).forEach(o => { reps.add(o); body.push({ d: o, role: "normal", sub: true }); });
     });
-    if (body.length && res.clusters.length > topN && topN < 10) body.push({ role: "group", moreTopics: true });
-    else if (body.length && topN > 3) body.push({ role: "group", moreTopics: true });
+    const canMore = res.clusters.length > topN && topN < 10;
+    if (body.length && (canMore || topN > 3)) body.push({ role: "group", moreTopics: true, canMore });
     if (!body.length) return { entries: [{ role: "group", plain: true, label: "Top Stories: nothing is covered by two or more of your sources right now." }], reps };
     return { entries: [{ role: "group", stepper: true }].concat(body), reps };
   }
@@ -2824,7 +2824,7 @@
   }
   function relGroupHtml(e) {
     if (e.stepper) return `<div class="rel-group plain top-head"><div class="top-head-title">Top Stories</div><div class="top-head-sub">The topics most of your sources are covering</div></div>`;
-    if (e.moreTopics) return `<div class="rel-group plain top-more"><button type="button" class="caption-link top-more-btn" data-topdelta="3">Show more topics</button>${topN > 3 ? ` \u00b7 <button type="button" class="caption-link top-more-btn" data-topdelta="-3">Show fewer</button>` : ""}</div>`;
+    if (e.moreTopics) return `<div class="rel-group plain top-more">${e.canMore ? `<button type="button" class="caption-link top-more-btn" data-topdelta="3">Show more topics</button>` : ""}${topN > 3 ? `${e.canMore ? " \u00b7 " : ""}<button type="button" class="caption-link top-more-btn" data-topdelta="-3">Show fewer</button>` : ""}</div>`;
     if (e.plain) return `<div class="rel-group plain"><div class="rel-group-label">${escapeHtml(e.label)}</div></div>`;
     const names = e.outlets.slice(0, 5).map(escapeHtml).join(", ") + (e.outlets.length > 5 ? " and others" : "");
     return `<div class="rel-group"><div class="rel-group-label">${escapeHtml(e.label)}</div><div class="rel-group-outlets">${names}</div></div>`;
