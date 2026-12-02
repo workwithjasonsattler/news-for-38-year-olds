@@ -2791,7 +2791,14 @@
     if (!body.length) return { entries: [{ role: "group", plain: true, label: "Top Stories: nothing is covered by two or more of your sources right now." }], reps };
     return { entries: [{ role: "group", stepper: true }].concat(body), reps };
   }
+  // Stories-row filter: tapping a Top source tile shows only that source in the
+  // main list (session only, printed in the row, one tap to clear).
+  let storyFilter = null; // { outlet, keys }
+  let storyTilesScroll = 0;
+  let lastAllShown = [];
+  let lastTrending = new Map();
   function readEntries(shown, foldOn) {
+    if (storyFilter) return shown.map(d => ({ d, role: "normal" }));
     if (!top5Active() || oldestFirstActive()) return readEntriesBase(shown, foldOn);
     const t5 = top5Entries(shown);
     const base = readEntriesBase(shown.filter(d => !t5.reps.has(d)), foldOn);
@@ -2991,7 +2998,7 @@
       loadPaywallStatus(shown.filter(d => typeof d.id === "number").map(d => d.id));
 
       getTrendingLinks().then(trendingLinks => {
-        if (trendingLinks.size > 0 && activeTab === "read") renderReadBody(shown, trendingLinks);
+        if (trendingLinks.size > 0 && activeTab === "read" && (window.scrollY || 0) < 40) renderReadBody(shown, trendingLinks); // never redraw the list under a reader who has started scrolling
       });
     } catch (e) {
       main.innerHTML = stateBlock({ glyph: "!", title: "TRANSMISSION FAILED", body: e.message || "Could not reach the wire." });
@@ -3032,6 +3039,15 @@
     } catch (_) {}
   }
   function renderReadBody(shown, trendingLinks) {
+    lastAllShown = shown; lastTrending = trendingLinks;
+    if (storyFilter) {
+      const keysNow = Array.from(activeSprayKeys).sort().join(",");
+      if (storyFilter.keys !== keysNow || !topPublicationNames().includes(storyFilter.outlet)) storyFilter = null;
+      else {
+        const src = (topPubWireCache && topPubWireCache.items.length) ? topPubWireCache.items : shown;
+        shown = storiesForOutlet(src, storyFilter.outlet);
+      }
+    }
     const dates = shown.map(d => new Date(d.date || 0).getTime()).filter(t => t > 0);
     readEndInfo = { n: shown.length, oldest: dates.length ? Math.min(...dates) : 0 };
     renderReadBodyCore(shown, trendingLinks);
@@ -6023,6 +6039,19 @@
       .filter(d => !regs.length || !mutedWordsIn(d, regs).length)
       .sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
   }
+  async function setStoryFilter(outlet) {
+    const t0 = document.querySelector("#storiesRow .stories-tiles");
+    storyTilesScroll = t0 ? t0.scrollLeft : 0;
+    if (storyFilter && storyFilter.outlet === outlet) storyFilter = null;
+    else {
+      storyFilter = { outlet, keys: Array.from(activeSprayKeys).sort().join(",") };
+      const wire = await topPublicationWire();
+      const list = storiesForOutlet(wire, outlet);
+      if (list.length) { const seen = storySeenMap(); seen[outlet] = new Date(list[0].date || 0).getTime(); storySeenWrite(seen); }
+    }
+    renderReadBody(lastAllShown, lastTrending);
+    if (document.body.dataset.layout !== "desktop") window.scrollTo(0, 0);
+  }
   async function maybeStoriesRow() {
     try {
       if (activeTab !== "read") return;
@@ -6031,10 +6060,15 @@
       // Phones and single-column views: top of #main. Desktop two-pane views:
       // top of the list column, so the grid isn't disturbed.
       const host = document.getElementById("readerFeed") || main;
+      // Insert the row's box right away (its height is reserved in CSS) and fill
+      // it in below, so the list never jumps down when the data arrives.
+      const el = document.createElement("div");
+      el.id = "storiesRow";
+      el.className = "stories-row";
+      host.insertAdjacentElement("afterbegin", el);
       const names = topPublicationNames();
       const wire = names.length ? await topPublicationWire() : [];
-      if (activeTab !== "read" || document.getElementById("storiesRow") || !document.getElementById("main")) return;
-      if (!(document.getElementById("readerFeed") || document.getElementById("main"))) return;
+      if (activeTab !== "read" || !el.isConnected) { el.remove(); return; }
       const seen = storySeenMap();
       let changed = false;
       const tiles = names.map((o) => {
@@ -6045,16 +6079,26 @@
       });
       if (changed) storySeenWrite(seen);
       tiles.sort((a, b) => b.newest - a.newest);
-      const tileHtml = tiles.map(t => `<button type="button" class="story-tile" data-outlet="${escapeHtml(t.o)}" aria-label="${escapeHtml(t.o)}${t.isNew ? ", new stories" : ""}"><span class="story-tile-box" style="background:${storyTileColor(t.o)}">${escapeHtml(storyInitials(t.o))}${t.isNew ? `<span class="story-dot" aria-hidden="true"></span>` : ""}</span><span class="story-tile-name">${escapeHtml(t.o)}</span></button>`).join("");
-      const el = document.createElement("div");
-      el.id = "storiesRow";
-      el.className = "stories-row";
+      const active = storyFilter && names.includes(storyFilter.outlet) ? storyFilter.outlet : null;
+      const tileHtml = tiles.map(t => `<button type="button" class="story-tile${t.o === active ? " is-active" : ""}" data-outlet="${escapeHtml(t.o)}" aria-pressed="${t.o === active ? "true" : "false"}" aria-label="${escapeHtml(t.o)}${t.isNew && t.o !== active ? ", new stories" : ""}"><span class="story-tile-box" style="background:${storyTileColor(t.o)}">${escapeHtml(storyInitials(t.o))}${t.isNew && t.o !== active ? `<span class="story-dot" aria-hidden="true"></span>` : ""}</span><span class="story-tile-name">${escapeHtml(t.o)}</span></button>`).join("");
+      let capHtml;
+      if (active) {
+        const list = storiesForOutlet(wire, active);
+        const support = list.map(tipSubscribeInfo).find(Boolean);
+        const lead = list[0] || { outlet: active, source: active };
+        capHtml = `<div class="stories-filter"><span class="stories-filter-text">${list.length ? "Showing only" : "Nothing lately from"} <strong>${escapeHtml(active)}</strong>${list.length ? ", newest first." : "."} Top Stories is paused.</span><span class="stories-filter-tools">${support ? `<a class="mc-support" href="${escapeHtml(support.url)}" target="_blank" rel="noopener" aria-label="${escapeHtml(support.label)}">Support</a>` : ""}${tuneButton(lead)}<button type="button" class="stories-filter-clear" id="storyClear">Show everything</button></span></div>`;
+      } else {
+        capHtml = `<div class="stories-cap">${tiles.length ? "Top sources, latest post first. Tap one to read just that source. An orange dot means something new since you last opened it." : "Pick the sources you read first. They stay here, one tap away."}</div>`;
+      }
       el.innerHTML = `
         <div class="stories-tiles">${tileHtml}<button type="button" class="story-tile story-add" id="storyAdd" aria-label="Add top sources"><span class="story-tile-box story-add-box">+</span><span class="story-tile-name">Add</span></button></div>
-        <div class="stories-cap">${tiles.length ? "Top sources, latest post first. An orange dot means something new since you last opened it." : "Pick the sources you read first. They stay here, one tap away."}</div>`;
-      host.insertAdjacentElement("afterbegin", el);
+        ${capHtml}`;
+      const strip = el.querySelector(".stories-tiles");
+      if (strip && storyTilesScroll) { strip.scrollLeft = storyTilesScroll; storyTilesScroll = 0; }
       el.querySelector("#storyAdd").addEventListener("click", () => openTopPicker());
-      el.querySelectorAll(".story-tile[data-outlet]").forEach(b => b.addEventListener("click", () => openStorySheet(b.dataset.outlet)));
+      const clr = el.querySelector("#storyClear");
+      if (clr) clr.addEventListener("click", () => { if (storyFilter) setStoryFilter(storyFilter.outlet); });
+      el.querySelectorAll(".story-tile[data-outlet]").forEach(b => b.addEventListener("click", () => setStoryFilter(b.dataset.outlet)));
     } catch (e) { /* the row is a nicety; never break Read */ }
   }
   function closeStorySheet() { const el = document.getElementById("storySheetOverlay"); if (el) el.remove(); }
