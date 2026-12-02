@@ -943,7 +943,7 @@
     const el = document.createElement("div");
     el.id = "tuneOverlay";
     el.className = "spray-picker-overlay";
-    const opt = (mode, title, sub) => `<button type="button" class="tune-opt${cur === mode ? " on" : ""}" data-mode="${mode}"><span class="tune-opt-title">${title}${cur === mode ? " \u2713" : ""}</span><span class="tune-opt-sub">${sub}</span></button>`;
+    const opt = (mode, title, sub) => `<button type="button" class="tune-opt${cur === mode ? " on" : ""}" data-mode="${mode}"><span class="tune-opt-title">${title}${cur === mode ? " \u2713" : ""}</span><span class="tune-opt-sub">${sub}${cur === mode && mode !== "on" ? " Tap again to turn it off." : ""}</span></button>`;
     el.innerHTML = `
       <div class="spray-picker-card">
         <div class="spray-picker-head">
@@ -1932,7 +1932,8 @@
     document.body.appendChild(el);
     el.addEventListener("click", (e) => { if (e.target === el) closeTuneSheet(); });
     el.querySelector("#tuneClose").addEventListener("click", closeTuneSheet);
-    el.querySelectorAll(".tune-opt").forEach(b => b.addEventListener("click", () => applyFeedMode(src, b.dataset.mode)));
+    // Tapping the option that is already on turns it off (back to "Show all their stories").
+    el.querySelectorAll(".tune-opt").forEach(b => b.addEventListener("click", () => applyFeedMode(src, b.dataset.mode === cur && cur !== "on" ? "on" : b.dataset.mode)));
     const mi = el.querySelector("#tuneMuteInput");
     el.querySelector("#tuneMuteBtn").addEventListener("click", () => muteFromInput(mi));
     mi.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); muteFromInput(mi); } });
