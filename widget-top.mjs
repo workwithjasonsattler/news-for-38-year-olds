@@ -100,6 +100,7 @@ export function buildWidgetTop(rows, { now = Date.now(), max = 5, defaultMutes =
     also: also || [],
     link: d.link || null,
     date: d.date || null,
+    image: d.image_url || null, // server turns this into a thumb URL for the lead story, then drops it
   });
   const res = relCluster(pool);
   const stories = res.clusters.slice(0, max).map(c => {

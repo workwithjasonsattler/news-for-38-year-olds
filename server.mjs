@@ -26,6 +26,7 @@ import { Resvg } from "@resvg/resvg-js";
 import dns from "node:dns/promises";
 import net from "node:net";
 import { buildWidgetTop } from "./widget-top.mjs";
+import sharp from "sharp";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "letmein";
@@ -6073,6 +6074,15 @@ function widgetRateOk(ip) {
   rec.count += 1;
   return rec.count <= 30;
 }
+const WIDGET_THUMB_CACHE = new Map(); // id -> { ts, buf }
+const WIDGET_THUMB_MAX = 20;
+const WIDGET_THUMB_TTL_MS = 60 * 60 * 1000;
+const WIDGET_THUMB_MAX_BYTES = 6 * 1024 * 1024;
+function widgetBase(req) {
+  return /localhost|127\.0\.0\.1/.test(SITE_URL) && req.get("host") && !/localhost|127\.0\.0\.1/.test(req.get("host"))
+    ? `${req.protocol}://${req.get("host")}`
+    : SITE_URL;
+}
 app.get("/api/widget/top", async (req, res) => {
   const ip = String(req.headers["x-forwarded-for"] || req.ip || "unknown").split(",")[0].trim();
   if (!widgetRateOk(ip)) return res.status(429).json({ error: "Slow down a moment, then try again." });
@@ -6080,13 +6090,55 @@ app.get("/api/widget/top", async (req, res) => {
     if (!widgetTopCache || Date.now() - widgetTopCache.ts > WIDGET_CACHE_TTL_MS) {
       const rows = await getWireBaseRows();
       const top = buildWidgetTop(rows, { defaultMutes: SERVER_DEFAULT_MUTES });
-      widgetTopCache = { ts: Date.now(), body: { updated: new Date().toISOString(), ...top } };
+      // Only the lead story gets a picture, and it is served from this server
+      // (resized, cached) so outlets never see a reader's IP address.
+      const leadImage = top.stories[0] && /^https?:\/\//i.test(top.stories[0].image || "") ? top.stories[0].image : null;
+      const imageById = new Map();
+      if (leadImage) imageById.set(top.stories[0].id, leadImage);
+      const stories = top.stories.map((s, idx) => {
+        const { image, ...rest } = s;
+        return { ...rest, thumb: idx === 0 && leadImage ? `/api/widget/thumb/${encodeURIComponent(s.id)}.jpg` : null };
+      });
+      widgetTopCache = { ts: Date.now(), body: { updated: new Date().toISOString(), rule: top.rule, fallback: top.fallback, stories }, imageById };
     }
+    const base = widgetBase(req);
+    const body = { ...widgetTopCache.body, stories: widgetTopCache.body.stories.map(s => ({ ...s, thumb: s.thumb ? base + s.thumb : null })) };
     res.set("Cache-Control", "public, max-age=300");
-    res.json(widgetTopCache.body);
+    res.json(body);
   } catch (e) {
     console.error("[widget/top]", e && e.message);
     res.status(500).json({ error: "Top Stories isn't available right now." });
+  }
+});
+
+// A small square picture for the widget's lead story. Only serves the picture of
+// a story that is in the current widget list (never an arbitrary URL), fetched
+// through the SSRF guard, capped in size, resized to 300px, cached.
+app.get("/api/widget/thumb/:id.jpg", async (req, res) => {
+  const ip = String(req.headers["x-forwarded-for"] || req.ip || "unknown").split(",")[0].trim();
+  if (!widgetRateOk(ip)) return res.status(429).end();
+  try {
+    const id = String(req.params.id);
+    const hit = WIDGET_THUMB_CACHE.get(id);
+    let buf = hit && Date.now() - hit.ts < WIDGET_THUMB_TTL_MS ? hit.buf : null;
+    if (!buf) {
+      const src = widgetTopCache && widgetTopCache.imageById && widgetTopCache.imageById.get(id);
+      if (!src) return res.status(404).end();
+      const r = await fetchWithSSRFGuard(src, { timeoutMs: 8000 });
+      if (!r.ok || !/^image\//i.test(r.headers.get("content-type") || "")) return res.status(404).end();
+      const len = parseInt(r.headers.get("content-length") || "0", 10);
+      if (len && len > WIDGET_THUMB_MAX_BYTES) return res.status(404).end();
+      const raw = Buffer.from(await r.arrayBuffer());
+      if (raw.length > WIDGET_THUMB_MAX_BYTES) return res.status(404).end();
+      buf = await sharp(raw, { failOn: "none" }).rotate().resize(300, 300, { fit: "cover", position: "attention" }).jpeg({ quality: 72, mozjpeg: true }).toBuffer();
+      if (WIDGET_THUMB_CACHE.size >= WIDGET_THUMB_MAX) WIDGET_THUMB_CACHE.clear();
+      WIDGET_THUMB_CACHE.set(id, { ts: Date.now(), buf });
+    }
+    res.set("Content-Type", "image/jpeg");
+    res.set("Cache-Control", "public, max-age=86400, immutable");
+    res.send(buf);
+  } catch (e) {
+    res.status(404).end();
   }
 });
 
