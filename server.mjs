@@ -25,6 +25,7 @@ import sanitizeHtml from "sanitize-html";
 import { Resvg } from "@resvg/resvg-js";
 import dns from "node:dns/promises";
 import net from "node:net";
+import { buildWidgetTop } from "./widget-top.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "letmein";
@@ -6051,6 +6052,43 @@ function searchRateOk(ip) {
   rec.count += 1;
   return rec.count <= SEARCH_RATE_MAX;
 }
+
+// ---- Widget: Top Stories (public, one shared cached answer) ----
+// The same grouping the app uses for Top Stories, run on the default wire so a
+// Home Screen / Lock Screen widget can show it. Names and times only, no counts.
+// Cached 5 minutes in memory and by the client (Cache-Control), so the cost is one
+// small computation per 5 minutes however many widgets ask. The base rows come
+// from the same 45s cache as GET /api/dispatches, so no extra Turso reads.
+const WIDGET_CACHE_TTL_MS = 5 * 60 * 1000;
+let widgetTopCache = null; // { ts, body }
+const widgetRate = new Map();
+function widgetRateOk(ip) {
+  const now = Date.now();
+  const rec = widgetRate.get(ip);
+  if (!rec || now - rec.start > 60 * 1000) {
+    if (widgetRate.size > 5000) widgetRate.clear();
+    widgetRate.set(ip, { start: now, count: 1 });
+    return true;
+  }
+  rec.count += 1;
+  return rec.count <= 30;
+}
+app.get("/api/widget/top", async (req, res) => {
+  const ip = String(req.headers["x-forwarded-for"] || req.ip || "unknown").split(",")[0].trim();
+  if (!widgetRateOk(ip)) return res.status(429).json({ error: "Slow down a moment, then try again." });
+  try {
+    if (!widgetTopCache || Date.now() - widgetTopCache.ts > WIDGET_CACHE_TTL_MS) {
+      const rows = await getWireBaseRows();
+      const top = buildWidgetTop(rows, { defaultMutes: SERVER_DEFAULT_MUTES });
+      widgetTopCache = { ts: Date.now(), body: { updated: new Date().toISOString(), ...top } };
+    }
+    res.set("Cache-Control", "public, max-age=300");
+    res.json(widgetTopCache.body);
+  } catch (e) {
+    console.error("[widget/top]", e && e.message);
+    res.status(500).json({ error: "Top Stories isn't available right now." });
+  }
+});
 
 app.get("/api/search", async (req, res) => {
   const q = String(req.query.q || "").trim().toLowerCase().slice(0, 80);
