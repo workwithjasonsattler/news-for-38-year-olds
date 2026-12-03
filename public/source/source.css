@@ -3444,8 +3444,8 @@ a.top-pub-main:hover .top-pub-headline { color: var(--live-ink, #C42A0E); }
 .top-step-btn { width: 44px; height: 44px; background: var(--surface-2, #fff); color: var(--ink); border: 2px solid var(--ink); border-radius: 12px; font-size: 20px; font-weight: 700; line-height: 1; }
 .top-step #topNum { min-width: 16px; text-align: center; font-size: 16px; }
 
-#main.read-mobile-classic .mc-row.mc-top { display: grid; grid-template-columns: 1fr 104px; column-gap: 14px; align-items: start; }
-#main.read-mobile-classic .mc-row.mc-top:not(:has(.mc-hero)) { grid-template-columns: 1fr; }
+#main.read-mobile-classic .mc-row.mc-top { display: grid; grid-template-columns: minmax(0, 1fr) 104px; column-gap: 14px; align-items: start; }
+#main.read-mobile-classic .mc-row.mc-top:not(:has(.mc-hero)) { grid-template-columns: minmax(0, 1fr); }
 #main.read-mobile-classic .mc-row.mc-top .mc-head { grid-column: 1; grid-row: 1; }
 #main.read-mobile-classic .mc-row.mc-top .mc-hero { grid-column: 2; grid-row: 1; width: 104px; height: 104px; max-height: 104px; aspect-ratio: auto; object-fit: cover; border-radius: 14px; margin: 12px 0 0; }
 #main.read-mobile-classic .mc-row.mc-top .mc-body { grid-column: 1 / -1; }
@@ -3547,3 +3547,10 @@ body:not([data-layout="desktop"]) .tab-btn .tab-ico { width: 22px; height: 22px;
 .stories-filter { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; padding: 4px 2px 0; font-size: 13px; color: var(--ink); }
 .stories-filter-tools { display: inline-flex; align-items: center; gap: 8px; }
 .stories-filter-clear { background: none; border: 0; padding: 10px 4px; font: inherit; font-weight: 700; color: var(--live-ink, #C42A0E); text-decoration: underline; cursor: pointer; min-height: 44px; }
+
+/* Sideways drift fix. A nowrap source line ("Outlet - also Other Outlet, Another") could
+   force a grid column wider than the screen, so the page panned left and right while
+   scrolling. Columns may now shrink below their content, and nothing in the phone list can
+   widen the page. */
+.mc-head, .mc-meta { min-width: 0; max-width: 100%; }
+body:not([data-layout="desktop"]) #main { overflow-x: clip; max-width: 100%; }
