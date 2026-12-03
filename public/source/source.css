@@ -2992,7 +2992,7 @@ body:not([data-layout="desktop"]).kb-open .tab-bar { display: none; }
 .mc-meta { display: flex; justify-content: space-between; gap: 10px; font-family: var(--data); font-size: 12px; text-transform: uppercase; letter-spacing: 0.03em; color: var(--ink-muted); margin-bottom: 3px; }
 .mc-source { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mc-time { flex: none; }
-.mc-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-family: var(--body); font-weight: 700; font-size: 15px; line-height: 1.3; color: var(--ink); }
+.mc-title { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-family: var(--body); font-weight: 700; font-size: 19px; line-height: 1.25; letter-spacing: -0.005em; color: var(--ink); }
 .mc-row.seen .mc-title { font-weight: 500; color: var(--ink-muted); }
 .mc-row.open { background: var(--surface); }
 .mc-row.open .mc-title { display: block; -webkit-line-clamp: unset; color: var(--ink); font-weight: 700; }
