@@ -187,6 +187,19 @@
   const LAYOUT_KEY = "source_layout_mode";
   const LAYOUT_REVIEW_BREAKPOINT = 700; // matches the CSS breakpoint that hides the review toggle below this width
 
+  // iOS Safari has no scroll anchoring, so taking a picture out of the list while
+  // it is above the visible area shoves everything up under the reader's finger.
+  // Remove it and scroll by the same amount so what is on screen stays put.
+  window.n38DropPicture = function (el) {
+    try {
+      if (!el || !el.isConnected) return;
+      const r = el.getBoundingClientRect();
+      const above = r.top < 0 && (window.scrollY || 0) > 0;
+      const h = r.height;
+      el.remove();
+      if (above && h) window.scrollBy(0, -h);
+    } catch (e) { try { el.remove(); } catch (e2) { /* gone */ } }
+  };
   function getLayoutMode() {
     const stored = localStorage.getItem(LAYOUT_KEY);
     // No explicit choice yet (first visit, or nothing ever saved) ->
@@ -3589,7 +3602,7 @@
             <span class="mc-title">${newDotHtml(d)}${title}</span>
           </button>
           ${tuneButton(d, "mc-more")}
-          ${isHero ? `<img class="mc-hero" id="hero-${id}" alt="" onload="if(this.naturalWidth<120){this.remove()}else{this.classList.add('loaded')}" onerror="this.remove()">` : ""}
+          ${isHero ? `<img class="mc-hero" id="hero-${id}" alt="" onload="if(this.naturalWidth<120){n38DropPicture(this)}else{this.classList.add('loaded')}" onerror="n38DropPicture(this)">` : ""}
           <div class="mc-body" hidden>
             ${d.link ? `<a class="mc-img-link" href="${escapeHtml(d.link)}" target="_blank" rel="noopener"><img class="mc-img" id="thumb-${id}" alt="" ${d.image_url ? `data-src="${escapeHtml(d.image_url)}"` : ""} onload="this.classList.add('loaded')" onerror="this.remove()"></a>` : ""}
             ${excerpt ? `<p class="mc-excerpt">${escapeHtml(excerpt)}</p>` : ""}
@@ -3673,7 +3686,7 @@
         batch.forEach(id => {
           const img = document.getElementById(`hero-${id}`);
           if (!img) return;
-          if (map[id]) img.src = map[id]; else img.remove();
+          if (map[id]) img.src = map[id]; else n38DropPicture(img);
         });
       }
     };
@@ -3709,7 +3722,7 @@
     }
     const live = document.getElementById(`hero-${d.id}`);
     if (!live) return;
-    if (!url) { live.remove(); return; }
+    if (!url) { n38DropPicture(live); return; }
     live.src = url;
   }
 
@@ -3869,7 +3882,7 @@
         <div class="card card-scroll">
           ${videoSupportBand(d)}
           <a class="card-link" href="${escapeHtml(d.link || "#")}" target="_blank" rel="noopener">
-            ${hasImage ? `<div class="card-scroll-media"><img class="card-thumb loaded" id="thumb-${d.id}" src="${escapeHtml(d.image_url)}" alt="" loading="lazy" onerror="this.closest('.card-scroll-media').remove()"></div>` : `<img class="card-thumb" id="thumb-${d.id}" alt="" loading="lazy" onerror="this.remove()" style="display:none;">`}
+            ${hasImage ? `<div class="card-scroll-media"><img class="card-thumb loaded" id="thumb-${d.id}" src="${escapeHtml(d.image_url)}" alt="" loading="lazy" onerror="n38DropPicture(this.closest('.card-scroll-media'))"></div>` : `<img class="card-thumb" id="thumb-${d.id}" alt="" loading="lazy" onerror="this.remove()" style="display:none;">`}
             <div class="card-scroll-body${hasImage ? "" : " card-scroll-body-textonly"}">
               <div class="card-scroll-meta">${outletChip(d.outlet || d.source)}<span>${relTime(d.date)}</span>${paywallBadgePlaceholder(d.id)}</div>
               <div class="card-scroll-title">${newDotHtml(d)}${escapeHtml(title)}</div>
@@ -7934,13 +7947,26 @@
     });
     mk("floatFind", "Find", "float-find", "searchBtn");
     mk("floatView", "View", "float-view", "viewMenuBtn");
-    let last = window.scrollY || 0;
+    // Hide on a deliberate scroll down, show on a deliberate scroll up. Needs a real
+    // run in one direction (28px) and ignores rubber-banding past the ends, so the
+    // header and Find/View pills no longer flicker during momentum scrolling.
+    let last = window.scrollY || 0, run = 0, ticking = false;
     window.addEventListener("scroll", () => {
-      if (document.body.dataset.layout === "desktop" || activeTab !== "read") { document.body.classList.remove("hdr-hidden"); return; }
-      const y = window.scrollY || 0;
-      if (y > last + 8 && y > 120) document.body.classList.add("hdr-hidden");
-      else if (y < last - 8 || y < 60) document.body.classList.remove("hdr-hidden");
-      last = y;
+      if (ticking) return;
+      ticking = true;
+      requestAnimationFrame(() => {
+        ticking = false;
+        if (document.body.dataset.layout === "desktop" || activeTab !== "read") { document.body.classList.remove("hdr-hidden"); return; }
+        const maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+        const y = window.scrollY || 0;
+        if (y < 0 || y > maxY) { last = Math.min(Math.max(y, 0), maxY); return; } // bounce
+        const dy = y - last;
+        run = (dy > 0) === (run > 0) ? run + dy : dy;
+        last = y;
+        if (y < 60) { document.body.classList.remove("hdr-hidden"); run = 0; }
+        else if (run > 28 && y > 120) { document.body.classList.add("hdr-hidden"); run = 0; }
+        else if (run < -28) { document.body.classList.remove("hdr-hidden"); run = 0; }
+      });
     }, { passive: true });
     // One-time note: Read now starts with Top Stories.
     try {
