@@ -16,9 +16,9 @@
 <meta name="twitter:description" content="No billionaire algorithm. Support the people who report the news.">
 <meta name="twitter:image" content="https://news-for-38-year-olds.onrender.com/source/source-og.png">
 <link rel="manifest" href="/source/manifest.json">
-<meta name="theme-color" content="#FF3E1D">
-<link rel="icon" href="/source/icons/icon-192.png">
-<link rel="apple-touch-icon" href="/source/icons/icon-192.png">
+<meta name="theme-color" content="#14161B">
+<link rel="icon" type="image/png" sizes="32x32" href="/source/icons/favicon-32.png">
+<link rel="apple-touch-icon" href="/source/icons/apple-touch-icon-180.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -27,20 +27,22 @@
 <body>
   <header class="source-header">
     <div class="wordmark-wrap">
+      <svg class="brand-glyph" viewBox="10 10 80 80" width="34" height="34" aria-hidden="true"><circle cx="44" cy="44" r="29" fill="#FFFFFF"/><path d="M65.5 65.5L82 82" stroke="#FFFFFF" stroke-width="8" stroke-linecap="round" fill="none"/><g transform="rotate(28 44 44)"><polygon points="38,25 50,25 47,50 41,50" fill="#FF3E1D" stroke="#FF3E1D" stroke-width="2" stroke-linejoin="round"/><circle cx="44" cy="61" r="6.5" fill="#FF3E1D"/></g></svg>
       <div class="wordmark">SOURCE<span class="wordmark-bang">!</span></div>
       <div class="wordmark-rule"></div>
       <div class="tagline">Take Back Your Morning</div>
     </div>
     <div class="header-actions">
-      <button class="icon-btn" id="searchBtn" title="Search" aria-label="Search recent headlines" aria-expanded="false">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>
-      </button>
       <button class="icon-btn" id="refreshBtn" title="Refresh" aria-label="Refresh">⟳</button>
       <button class="icon-btn" id="feedsBtn" title="Customize my feed" aria-label="Customize my feed">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><circle cx="9" cy="7" r="2.4" fill="var(--surface)"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="15" cy="17" r="2.4" fill="var(--surface)"/></svg>
       </button>
       <div class="view-menu" id="viewMenu"></div>
     </div>
+    <button type="button" class="search-field" id="searchBtn" aria-label="Search recent headlines" aria-expanded="false">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>
+      <span>Search headlines</span>
+    </button>
   </header>
 
   <div id="getAppStrip" class="get-app-strip" hidden></div>

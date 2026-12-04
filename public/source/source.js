@@ -728,10 +728,16 @@
     }
   }
 
+  // SOURCE! loader: the "!" holds still while a lens scans across it and lands
+  // (brand spec, "scan, then land"). Motion lives in CSS and only runs when the
+  // reader has not asked for reduced motion; otherwise this is the settled frame.
+  function lensLoaderSvg(size) {
+    return `<svg class="ldr" viewBox="0 0 100 100" width="${size}" height="${size}" aria-hidden="true"><g transform="translate(50 50) scale(.8) rotate(28) translate(-44 -46)"><polygon points="38,25 50,25 47,50 41,50" fill="#FF3E1D" stroke="#FF3E1D" stroke-width="2" stroke-linejoin="round"/><circle cx="44" cy="61" r="6.5" fill="#FF3E1D"/></g><g class="ldr-lens"><circle cx="50" cy="50" r="24" fill="none" stroke="#14161B" stroke-width="5"/><path d="M67 67L80 80" stroke="#14161B" stroke-width="7" stroke-linecap="round" fill="none"/></g></svg>`;
+  }
   function stateBlock({ glyph, title, body, spin }) {
     // Every loading state is the blinking eye and nothing else. The label is for
     // screen readers only.
-    if (spin) return `<div class="state-block eye-loading" role="status" aria-label="Loading"><img class="splash-eye" src="icons/icon-192.png" alt="" width="88" height="88"></div>`;
+    if (spin) return `<div class="state-block eye-loading" role="status" aria-label="Loading">${lensLoaderSvg(88)}</div>`;
     return `<div class="state-block"><div class="terminal-glyph">${glyph || ">_"}</div>
       <h3>${escapeHtml(title)}</h3><p>${escapeHtml(body)}</p></div>`;
   }
@@ -1490,7 +1496,7 @@
     if (activeTab !== "read" || (getReadDisplay() === "classic" && getLayoutMode() === "desktop")) { el.hidden = true; return; }
     const pills = await getSprayBarPills();
     el.hidden = false;
-    el.innerHTML = `<button class="spray-pill spray-pill-menu" data-key="__menu" aria-haspopup="dialog">+ Add</button>` + pills.map(p => {
+    el.innerHTML = `<button class="spray-pill spray-pill-menu" data-key="__menu" aria-haspopup="dialog">+ Add</button>` + (relevanceAvailable() ? `<button class="spray-pill spray-pill-top${topN > 0 ? " active" : ""}" data-key="__top" aria-pressed="${topN > 0 ? "true" : "false"}" title="Group the list by the topics several of your sources cover">Top Stories</button>` : "") + pills.map(p => {
       const active = activeSprayKeys.has(p.key);
       return `
         <button class="spray-pill${active ? " active" : ""}" data-key="${escapeHtml(p.key)}" title="${escapeHtml(p.label)}">
@@ -1512,6 +1518,7 @@
     el.querySelectorAll(".spray-pill").forEach(btn => {
       btn.addEventListener("click", () => {
         if (btn.dataset.key === "__menu") { openAddMenu(); return; }
+        if (btn.dataset.key === "__top") { setTopN(topN > 0 ? 0 : 3); renderSprayToggle(); return; }
         if (btn.dataset.key === "__create") { switchTab("sources"); openCreateFlow(); return; }
         if (btn.dataset.key === "__addfeed") { jumpToAddFeed(); return; }
         if (btn.dataset.key === "__browse") { openPublicPackPicker(); return; }
@@ -2009,7 +2016,7 @@
     }
     const el = document.getElementById("readPromiseCaption");
     if (el && top5Active()) el.innerHTML += ` \u00b7 Top Stories on \u00b7 <button type="button" class="caption-link" data-topdelta="-10">Turn off</button>`;
-    else if (el && topN === 0 && relevanceAvailable()) el.innerHTML += ` \u00b7 <button type="button" class="caption-link" id="topOnBtn">Turn Top Stories on</button>`;
+   ;
     if (!relevanceActive()) return;
     if (el) el.innerHTML = el.innerHTML.replace("Sorted by time.", "Sorted by relevance: stories your sources agree on come first.");
   }
@@ -2640,9 +2647,20 @@
   // ---------------------------------------------------------------
   let relevanceOn = false;
   // Top 5: reader-chosen, off by default, remembered on this device only.
-  // Top Stories: on for everyone at 3, reader sets 0-10, remembered on this device only.
-  let topN = 3;
-  try { const v = localStorage.getItem("source_topstories_n"); if (v !== null && v !== "") topN = Math.max(0, Math.min(10, parseInt(v, 10) || 0)); } catch (_) {}
+  // Top Stories: OPT-IN (Dec 2026). Off until the reader taps the "Top Stories" pill;
+  // then 3 topics, reader sets 0-10, remembered on this device only. Packs are the
+  // product, so nothing regroups the list unless the reader asks.
+  let topN = 0;
+  let topStoriesResetNote = false;
+  try {
+    const v = localStorage.getItem("source_topstories_n");
+    if (!localStorage.getItem("source_topstories_optin")) {
+      // One-time: Top Stories was on for everyone for two weeks. It is now a choice.
+      localStorage.setItem("source_topstories_optin", "1");
+      localStorage.setItem("source_topstories_n", "0");
+      topStoriesResetNote = v !== "0";
+    } else if (v !== null && v !== "") topN = Math.max(0, Math.min(10, parseInt(v, 10) || 0));
+  } catch (_) {}
   // The shared list layer: every Read view that draws one flat list (Classic,
   // plus Headlines Only, Expanded and Scroll on a phone or Scroll on desktop)
   // builds it from readEntries(), so Top sources, relevance groups and fold
@@ -2928,7 +2946,7 @@
   let firstReadLoadDone = false;
   function sourceSplashHtml() {
     return `<div class="source-single-col-screen source-splash" role="status" aria-label="Loading">
-      <img class="splash-eye" src="icons/icon-192.png" alt="" width="112" height="112">
+      ${lensLoaderSvg(112)}
     </div>`;
   }
 
@@ -7968,11 +7986,11 @@
         else if (run < -28) { document.body.classList.remove("hdr-hidden"); run = 0; }
       });
     }, { passive: true });
-    // One-time note: Read now starts with Top Stories.
+    // One-time note for readers who had Top Stories switched on for them.
     try {
-      if (!localStorage.getItem("source_topstories_note")) {
-        localStorage.setItem("source_topstories_note", "1");
-        if (localStorage.getItem(LIVE_LAST_SEEN_KEY)) setTimeout(() => toast("Read now starts with Top Stories. Change the number, or set it to 0, in the strip."), 2500);
+      if (topStoriesResetNote && localStorage.getItem(LIVE_LAST_SEEN_KEY) && !localStorage.getItem("source_topstories_optin_note")) {
+        localStorage.setItem("source_topstories_optin_note", "1");
+        setTimeout(() => toast("Top Stories is now a pill. Tap it when you want your list grouped by topic."), 2500);
       }
     } catch (_) {}
   }

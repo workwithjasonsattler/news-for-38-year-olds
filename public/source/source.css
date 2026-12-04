@@ -3554,3 +3554,55 @@ body:not([data-layout="desktop"]) .tab-btn .tab-ico { width: 22px; height: 22px;
    widen the page. */
 .mc-head, .mc-meta { min-width: 0; max-width: 100%; }
 body:not([data-layout="desktop"]) #main { overflow-x: clip; max-width: 100%; }
+
+/* ===================================================================
+   Brand 2026 (see public/source/brand/BRAND.md)
+   Ink header, paper feed. Orange (#FF3E1D) is a signal only: the "!", the
+   new-since-last-visit dot, unread bars and the "+ Add" outline. Never a
+   header, a fill or a heading. Replaces the orange "Bridge" band.
+   =================================================================== */
+:root {
+  --paper: #F3F0E8;
+  --bg: #F3F0E8;
+  --surface: #ECE8DD;
+  --surface-2: #F8F6F0;
+  --line: #DAD5C7;
+  --live-ink: #14161B;          /* small text and outlines that used to be dark orange are ink now */
+}
+body { background: var(--paper); }
+
+.source-header { background: var(--ink); border-bottom: 0; flex-wrap: wrap; row-gap: 10px; }
+.source-header .wordmark { color: #fff; }
+.source-header .wordmark-bang { color: var(--live); }
+.wordmark-wrap { flex-direction: row; align-items: center; gap: 10px; }
+.brand-glyph { display: block; flex: none; }
+.source-header .icon-btn, .source-header .view-menu-btn { background: rgba(255, 255, 255, 0.10); border-color: rgba(255, 255, 255, 0.45); color: #fff; }
+.source-header #feedsBtn circle { fill: var(--ink); }
+.search-field { flex: 1 1 100%; display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px; border: 0; border-radius: 10px; background: rgba(255, 255, 255, 0.12); color: rgba(255, 255, 255, 0.78); font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
+.search-field:active { background: rgba(255, 255, 255, 0.2); }
+
+/* Tabs and chips: ink, not orange */
+body:not([data-layout="desktop"]) .tab-btn.active { box-shadow: none; background: rgba(20, 22, 27, 0.08); color: var(--ink); }
+.tip-badge, .video-support-btn, .mc-support { border-color: var(--ink); color: var(--ink); }
+.video-support-btn:hover { background: var(--ink); color: #fff; }
+.pack-page .manage-screen-head { border-top-color: var(--ink); }
+.pack-page .tile-sheet-badge, .pack-page #packMakeOwnBtn { border-color: var(--ink); }
+#main.read-mobile-classic .mc-row.mc-sub { border-left-color: rgba(20, 22, 27, 0.28); }
+.onboarding::before { background: var(--ink); }
+.onboarding .ob-rule { background: var(--ink); }
+.story-talk-out { border-left-color: var(--ink); }
+.spray-pill-top { font-weight: 700; }
+
+/* Loader: the "!" holds still, a lens scans across it and lands. Reduced motion shows the settled frame. */
+.ldr { display: block; }
+.eye-loading, .source-splash { background: var(--paper); }
+@media (prefers-reduced-motion: no-preference) {
+  .ldr .ldr-lens { animation: ldrScan 3s infinite; }
+}
+@keyframes ldrScan {
+  0%   { transform: translate(-18px, 3px);  animation-timing-function: cubic-bezier(.45, 0, .25, 1); }
+  28%  { transform: translate(18px, -6px);  animation-timing-function: cubic-bezier(.45, 0, .25, 1); }
+  50%  { transform: translate(-10px, -8px); animation-timing-function: cubic-bezier(.45, 0, .25, 1); }
+  72%  { transform: translate(0, 0);        animation-timing-function: cubic-bezier(.45, 0, .25, 1); }
+  100% { transform: translate(0, 0); }
+}
