@@ -25,7 +25,7 @@ import sanitizeHtml from "sanitize-html";
 import { Resvg } from "@resvg/resvg-js";
 import dns from "node:dns/promises";
 import net from "node:net";
-import { buildWidgetTop } from "./widget-top.mjs";
+import { buildWidgetTop, countWidgetNew, WIDGET_LABELS } from "./widget-top.mjs";
 import sharp from "sharp";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -6090,19 +6090,20 @@ app.get("/api/widget/top", async (req, res) => {
     if (!widgetTopCache || Date.now() - widgetTopCache.ts > WIDGET_CACHE_TTL_MS) {
       const rows = await getWireBaseRows();
       const top = buildWidgetTop(rows, { defaultMutes: SERVER_DEFAULT_MUTES });
-      // Only the lead story gets a picture, and it is served from this server
-      // (resized, cached) so outlets never see a reader's IP address.
-      const leadImage = top.stories[0] && /^https?:\/\//i.test(top.stories[0].image || "") ? top.stories[0].image : null;
+      // Every story that has a picture gets a small thumbnail, served from this
+      // server (resized, cached) so outlets never see a reader's IP address.
       const imageById = new Map();
-      if (leadImage) imageById.set(top.stories[0].id, leadImage);
-      const stories = top.stories.map((s, idx) => {
+      const stories = top.stories.map((s) => {
         const { image, ...rest } = s;
-        return { ...rest, thumb: idx === 0 && leadImage ? `/api/widget/thumb/${encodeURIComponent(s.id)}.jpg` : null };
+        const ok = /^https?:\/\//i.test(image || "");
+        if (ok) imageById.set(s.id, image);
+        return { ...rest, thumb: ok ? `/api/widget/thumb/${encodeURIComponent(s.id)}.jpg` : null };
       });
-      widgetTopCache = { ts: Date.now(), body: { updated: new Date().toISOString(), rule: top.rule, fallback: top.fallback, stories }, imageById };
+      widgetTopCache = { ts: Date.now(), body: { updated: new Date().toISOString(), rule: top.rule, fallback: top.fallback, labels: WIDGET_LABELS, stories }, imageById };
     }
     const base = widgetBase(req);
-    const body = { ...widgetTopCache.body, stories: widgetTopCache.body.stories.map(s => ({ ...s, thumb: s.thumb ? base + s.thumb : null })) };
+    const n = Math.min(5, Math.max(1, parseInt(req.query.n, 10) || 3));
+    const body = { ...widgetTopCache.body, stories: widgetTopCache.body.stories.slice(0, n).map(s => ({ ...s, thumb: s.thumb ? base + s.thumb : null })) };
     res.set("Cache-Control", "public, max-age=300");
     res.json(body);
   } catch (e) {
@@ -6111,7 +6112,25 @@ app.get("/api/widget/top", async (req, res) => {
   }
 });
 
-// A small square picture for the widget's lead story. Only serves the picture of
+// How many stories are newer than ?since= (ms since epoch or an ISO date), for the
+// Lock Screen glass. Capped at 99. Reads the same cached wire rows as /api/dispatches.
+app.get("/api/widget/count", async (req, res) => {
+  const ip = String(req.headers["x-forwarded-for"] || req.ip || "unknown").split(",")[0].trim();
+  if (!widgetRateOk(ip)) return res.status(429).json({ error: "Slow down a moment, then try again." });
+  try {
+    const raw = String(req.query.since || "");
+    const since = /^\d{10,}$/.test(raw) ? parseInt(raw, 10) : Date.parse(raw);
+    const rows = await getWireBaseRows();
+    const out = countWidgetNew(rows, { since, defaultMutes: SERVER_DEFAULT_MUTES });
+    res.set("Cache-Control", "public, max-age=120");
+    res.json({ ...out, updated: new Date().toISOString() });
+  } catch (e) {
+    console.error("[widget/count]", e && e.message);
+    res.status(500).json({ error: "Not available right now." });
+  }
+});
+
+// A small square picture for a widget story. Only serves the picture of
 // a story that is in the current widget list (never an arbitrary URL), fetched
 // through the SSRF guard, capped in size, resized to 300px, cached.
 app.get("/api/widget/thumb/:id.jpg", async (req, res) => {

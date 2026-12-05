@@ -78,8 +78,8 @@ export function relCluster(items) {
 export const WIDGET_RULE = "Stories several of your sources cover, newest first.";
 export const WIDGET_FALLBACK_RULE = "Newest stories. Nothing is covered by two or more sources right now.";
 
-function isClusterable(d) { return !/^(bsky|yt)-/.test(String(d.id)); }
-function mutedBy(words, d) {
+export function isClusterable(d) { return !/^(bsky|yt)-/.test(String(d.id)); }
+export function mutedBy(words, d) {
   if (!words.length) return false;
   const text = `${d.headline || d.title || ""} ${d.excerpt || ""}`.toLowerCase();
   return words.some(w => new RegExp(`(^|[^a-z0-9])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z0-9]|$)`).test(text));
@@ -120,3 +120,27 @@ export function buildWidgetTop(rows, { now = Date.now(), max = 5, defaultMutes =
   }
   return { rule: WIDGET_FALLBACK_RULE, fallback: true, stories: newest };
 }
+
+// Count of stories newer than `since` (ms since epoch) for the Lock Screen glass.
+// Same pool rules as the list: not Bluesky/YouTube, default mutes applied, last 48
+// hours at most. Capped at 99 for display; the real number is never shown.
+export function countWidgetNew(rows, { since, now = Date.now(), defaultMutes = [] } = {}) {
+  const floor = now - 48 * 3600 * 1000;
+  const from = Math.max(floor, Number.isFinite(since) ? since : now - 24 * 3600 * 1000);
+  let n = 0;
+  for (const d of rows) {
+    if (!isClusterable(d) || mutedBy(defaultMutes, d)) continue;
+    if (new Date(d.date || 0).getTime() > from) n++;
+  }
+  return { count: Math.min(n, 99), capped: n > 99 };
+}
+
+// Strings the widget prints, kept on the server so wording changes need no app build.
+export const WIDGET_LABELS = {
+  title: "Top Stories",
+  normal: "Covered by most sources today",
+  fallback_title: "Newest first",
+  fallback_sub: "by time",
+  caught_up: "You are caught up. See you tomorrow.",
+  empty: "Nothing new yet. Pull to refresh in the app.",
+};

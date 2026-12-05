@@ -75,6 +75,25 @@
   // Capacitor App plugin listener registered in DOMContentLoaded,
   // below — see that block for why this only ever fires natively.
   // ---------------------------------------------------------------
+  // Links the iPhone widget opens: source://story?id=<id> shows that story's page,
+  // source://read?top=1 (or ?unread=1) opens Read from the top. Anything else is ignored.
+  function handleSourceSchemeUrl(raw) {
+    let u;
+    try { u = new URL(raw); } catch (_) { return false; }
+    if (u.protocol !== "source:") return false;
+    const where = (u.hostname || u.pathname || "").replace(/\//g, "");
+    if (where === "story") {
+      const id = u.searchParams.get("id") || "";
+      if (/^[A-Za-z0-9_-]{1,64}$/.test(id)) location.assign(`/source/?story=${encodeURIComponent(id)}`);
+      return true;
+    }
+    if (where === "read") {
+      try { switchTab("read"); window.scrollTo(0, 0); } catch (_) {}
+      return true;
+    }
+    return true; // our scheme, nothing to do
+  }
+
   async function handleIncomingAuthUrl(urlString) {
     let incoming;
     try { incoming = new URL(urlString); } catch (e) { return; }
@@ -8143,10 +8162,10 @@
     if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform() &&
         window.Capacitor.Plugins && window.Capacitor.Plugins.App) {
       window.Capacitor.Plugins.App.addListener("appUrlOpen", (data) => {
-        if (data && data.url) handleIncomingAuthUrl(data.url);
+        if (data && data.url && !handleSourceSchemeUrl(data.url)) handleIncomingAuthUrl(data.url);
       });
       window.Capacitor.Plugins.App.getLaunchUrl()
-        .then((res) => { if (res && res.url) handleIncomingAuthUrl(res.url); })
+        .then((res) => { if (res && res.url && !handleSourceSchemeUrl(res.url)) handleIncomingAuthUrl(res.url); })
         .catch(() => { /* not launched via a URL — nothing to do */ });
     }
 

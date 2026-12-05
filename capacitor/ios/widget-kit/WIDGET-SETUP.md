@@ -1,0 +1,44 @@
+# SOURCE! widget: Xcode setup (about 15 minutes)
+
+The widget fetches the public Top Stories list itself, so it needs no App Group, no
+sign-in and no changes to the app target. The app already registers the `source://`
+link scheme (Info.plist) and handles it (source.js).
+
+## Test the app side first (no widget needed)
+With the app running in the simulator, in Terminal:
+
+    xcrun simctl openurl booted "source://read?top=1"
+    xcrun simctl openurl booted "source://story?id=13"
+
+The first should land on Read at the top. The second opens a story page (use any
+real story id; /api/widget/top shows some).
+
+## Add the widget target
+1. Open `capacitor/ios/App/App.xcodeproj` in Xcode (`npx cap open ios`).
+2. File > New > Target > iOS > **Widget Extension**. Next.
+3. Product Name: `SourceWidget`. **Untick** Include Live Activity, Include Control,
+   and Include Configuration App Intent. Finish.
+4. If Xcode asks to activate the scheme, choose **Cancel** (keep the App scheme).
+5. In the left sidebar delete the files Xcode generated inside the SourceWidget group
+   (choose Move to Trash): the widget Swift file(s), any AppIntent file, any Control file.
+   Keep `Assets.xcassets` and `Info.plist`.
+6. Drag `capacitor/ios/widget-kit/SourceWidget.swift` into the SourceWidget group.
+   Tick the **SourceWidget** target, not App. Choose Copy items if needed.
+7. Click the SourceWidget target > General > **Minimum Deployments: iOS 16.0**.
+   (The app itself stays on 15.0.)
+8. Signing & Capabilities > pick your Team for the SourceWidget target.
+9. Select the **App** scheme and press Play.
+
+## See it
+Simulator home screen: press and hold on empty space > **+** (top left) > search
+"SOURCE" > pick a size > Add Widget. Lock Screen: press and hold the lock screen >
+Customize > add the rectangular or inline widget.
+
+Tapping a row on the medium widget should open that story in the app. Tapping the
+small or Lock Screen widget should open Read.
+
+## Not in this version
+- The circular Lock Screen count and the "You are caught up" state need the app to
+  tell the widget when it was last opened (an App Group plus a small native plugin).
+  The server side is ready: GET /api/widget/count?since=<ms>.
+- Pictures show only for stories that have one; others show the outlet's initials.
