@@ -1496,7 +1496,7 @@
     if (activeTab !== "read" || (getReadDisplay() === "classic" && getLayoutMode() === "desktop")) { el.hidden = true; return; }
     const pills = await getSprayBarPills();
     el.hidden = false;
-    el.innerHTML = `<button class="spray-pill spray-pill-menu" data-key="__menu" aria-haspopup="dialog">+ Add</button>` + (relevanceAvailable() ? `<button class="spray-pill spray-pill-top${topN > 0 ? " active" : ""}" data-key="__top" aria-pressed="${topN > 0 ? "true" : "false"}" title="Group the list by the topics several of your sources cover">Top Stories</button>` : "") + pills.map(p => {
+    el.innerHTML = `<button class="spray-pill spray-pill-menu" data-key="__menu" aria-haspopup="dialog">+ Add</button>` + pills.map(p => {
       const active = activeSprayKeys.has(p.key);
       return `
         <button class="spray-pill${active ? " active" : ""}" data-key="${escapeHtml(p.key)}" title="${escapeHtml(p.label)}">
@@ -2016,6 +2016,7 @@
     }
     const el = document.getElementById("readPromiseCaption");
     if (el && top5Active()) el.innerHTML += ` \u00b7 Top Stories on \u00b7 <button type="button" class="caption-link" data-topdelta="-10">Turn off</button>`;
+    else if (el && topN === 0 && relevanceAvailable()) el.innerHTML += ` \u00b7 <button type="button" class="caption-link" id="topOnBtn">Turn Top Stories on</button>`;
    ;
     if (!relevanceActive()) return;
     if (el) el.innerHTML = el.innerHTML.replace("Sorted by time.", "Sorted by relevance: stories your sources agree on come first.");
@@ -2650,16 +2651,21 @@
   // Top Stories: OPT-IN (Dec 2026). Off until the reader taps the "Top Stories" pill;
   // then 3 topics, reader sets 0-10, remembered on this device only. Packs are the
   // product, so nothing regroups the list unless the reader asks.
-  let topN = 0;
-  let topStoriesResetNote = false;
+  let topN = 3;
   try {
+    // Top Stories is on by default (Dec 2026): it is the product. The reader can turn it
+    // off from the caption line and that choice is remembered on this device only.
     const v = localStorage.getItem("source_topstories_n");
-    if (!localStorage.getItem("source_topstories_optin")) {
-      // One-time: Top Stories was on for everyone for two weeks. It is now a choice.
-      localStorage.setItem("source_topstories_optin", "1");
-      localStorage.setItem("source_topstories_n", "0");
-      topStoriesResetNote = v !== "0";
-    } else if (v !== null && v !== "") topN = Math.max(0, Math.min(10, parseInt(v, 10) || 0));
+    const parsed = (v !== null && v !== "") ? Math.max(0, Math.min(10, parseInt(v, 10) || 0)) : null;
+    if (!localStorage.getItem("source_topstories_default_v3")) {
+      localStorage.setItem("source_topstories_default_v3", "1");
+      // One-time: readers the short-lived opt-in change switched off (they were shown the
+      // "now a pill" note) get it back; anyone who chose off themselves stays off.
+      if (parsed === 0 && localStorage.getItem("source_topstories_optin_note")) {
+        topN = 3;
+        localStorage.setItem("source_topstories_n", "3");
+      } else if (parsed !== null) topN = parsed;
+    } else if (parsed !== null) topN = parsed;
   } catch (_) {}
   // The shared list layer: every Read view that draws one flat list (Classic,
   // plus Headlines Only, Expanded and Scroll on a phone or Scroll on desktop)
@@ -3054,7 +3060,7 @@
         <ol class="first-card-list">
           <li><button type="button" class="first-card-link" data-act="browse">Browse RSS Packs</button> and follow one in a tap.</li>
           <li>Tap the <strong>\u22ef</strong> on any headline to show fewer stories from a source, hide it, or mute a word.</li>
-          <li>Switch on <strong>Sort by relevance</strong> above to see the stories your sources agree on.</li>
+          <li>Top Stories at the top shows the topics most of your sources cover. Turn it off in the line under the pills.</li>
           <li>Coming from another reader? <button type="button" class="first-card-link" data-act="import">Import your feeds</button>.</li>
         </ol>
         <button type="button" class="first-card-done" data-act="done">Got it</button>`;
@@ -7986,13 +7992,6 @@
         else if (run < -28) { document.body.classList.remove("hdr-hidden"); run = 0; }
       });
     }, { passive: true });
-    // One-time note for readers who had Top Stories switched on for them.
-    try {
-      if (topStoriesResetNote && localStorage.getItem(LIVE_LAST_SEEN_KEY) && !localStorage.getItem("source_topstories_optin_note")) {
-        localStorage.setItem("source_topstories_optin_note", "1");
-        setTimeout(() => toast("Top Stories is now a pill. Tap it when you want your list grouped by topic."), 2500);
-      }
-    } catch (_) {}
   }
   function initSearch() {
     const btn = document.getElementById("searchBtn");
