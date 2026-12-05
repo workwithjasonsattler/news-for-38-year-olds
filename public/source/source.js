@@ -7969,7 +7969,6 @@
       if (!b) return;
       setTopN(b.id === "topOnBtn" ? 3 : topN + parseInt(b.dataset.topdelta, 10));
     });
-    mk("floatFind", "Find", "float-find", "searchBtn");
     mk("floatView", "View", "float-view", "viewMenuBtn");
     // Hide on a deliberate scroll down, show on a deliberate scroll up. Needs a real
     // run in one direction (28px) and ignores rubber-banding past the ends, so the
