@@ -371,8 +371,6 @@
   }
   function openDisplaySheet() {
     applyDisplayPrefs();
-    const wide = window.innerWidth >= 768;
-    const rw = getRowWidth();
     const mode = getReadDisplay();
     const imgsOff = document.body.classList.contains("imgs-off");
     const seg = (items, cur, attr) => `<div class="disp-seg">${items.map(([v, l]) => `<button type="button" class="disp-opt${v === cur ? " on" : ""}" data-${attr}="${v}">${l}</button>`).join("")}</div>`;
@@ -381,8 +379,7 @@
     const relOk = relevanceAvailable();
     const el = openOpmlSheet(`
       <div class="spray-picker-head"><span><strong>Display</strong></span><button class="spray-picker-close" id="tuneClose" aria-label="Close">\u00d7</button></div>
-      ${wide ? `<div class="disp-row"><div class="disp-label">Row width<span>Tablets and desktop</span></div>${seg([["comfortable", "Comfortable"], ["wide", "Wide"], ["full", "Full"]], rw, "rw")}</div>` : ""}
-      <div class="disp-row"><div class="disp-label">List style<span>How stories are laid out</span></div>${seg(styles, mode, "ls")}</div>
+      <div class="disp-row"><div class="disp-label">Layout<span>For the feed below the three Top Stories</span></div>${seg(styles, mode, "ls")}</div>
       <div class="disp-row disp-inline"><div class="disp-label">Top Stories<span>The 3 topics most of your sources cover</span></div><button type="button" class="disp-switch${topN > 0 ? " on" : ""}" id="dispTop" role="switch" aria-checked="${topN > 0}">${topN > 0 ? "On" : "Off"}</button></div>
       <div class="disp-row disp-inline"><div class="disp-label">Images<span>Show pictures on stories</span></div><button type="button" class="disp-switch${imgsOff ? "" : " on"}" id="dispImgs" role="switch" aria-checked="${!imgsOff}">${imgsOff ? "Off" : "On"}</button></div>
       <div class="disp-row"><div class="disp-label">Sort<span>${relevanceActive() ? "Stories your sources agree on come first, then newest first." : "Newest first. Nothing reorders your news except you."}</span></div>${relOk ? seg([["time", "Time"], ["rel", "Relevance"]], relevanceActive() ? "rel" : "time", "sort") : ""}</div>
@@ -391,7 +388,6 @@
     const again = () => openDisplaySheet();
     el.querySelector("#tuneClose").addEventListener("click", closeTuneSheet);
     el.addEventListener("click", (ev) => { if (ev.target === el) closeTuneSheet(); });
-    el.querySelectorAll("[data-rw]").forEach(b => b.addEventListener("click", () => { try { localStorage.setItem(ROW_WIDTH_KEY, b.dataset.rw); } catch (_) {} applyDisplayPrefs(); again(); }));
     el.querySelectorAll("[data-ls]").forEach(b => b.addEventListener("click", () => { closeTuneSheet(); setReadDisplay(b.dataset.ls); }));
     el.querySelectorAll("[data-sort]").forEach(b => b.addEventListener("click", () => { setRelevance(b.dataset.sort === "rel"); again(); }));
     el.querySelector("#dispTop").addEventListener("click", () => { setTopN(topN > 0 ? 0 : 3); again(); });
@@ -907,6 +903,7 @@
   }
 
   function switchTab(key) {
+    coverageView = null;
     activeTab = key;
     if (key !== "read") lastShown = [];
     if (key !== "sources") yourFeedState = null; // leaving the Your feed screen by any other tab closes it
@@ -1468,6 +1465,7 @@
   }
 
   function toggleActiveSpray(key) {
+    markTipDone("pack");
     // A pill is a lens: tapping one swaps the whole feed to that Pack's sources.
     // Tapping the lens you are already on goes back to All.
     if (key === "all" || activeSprayKeys.has(key)) activeSprayKeys = new Set(["all"]);
@@ -1529,6 +1527,7 @@
         <button type="button" class="tune-opt" data-act="browse"><span class="tune-opt-title">Browse RSS Packs</span><span class="tune-opt-sub">Ready-made collections of sources. Follow one in a tap.</span></button>
         <button type="button" class="tune-opt" data-act="feed"><span class="tune-opt-title">Add a feed</span><span class="tune-opt-sub">Paste any site's address. SOURCE! finds its feed.</span></button>
         <button type="button" class="tune-opt" data-act="create"><span class="tune-opt-title">Create an RSS Pack</span><span class="tune-opt-sub">Build your own collection and share it.</span></button>
+        <button type="button" class="tune-opt" data-act="feeds"><span class="tune-opt-title">Feeds and RSS Packs</span><span class="tune-opt-sub">Everything you follow and build, in one place.</span></button>
         <button type="button" class="tune-opt" data-act="import"><span class="tune-opt-title">Import from another reader</span><span class="tune-opt-sub">Bring your feeds from Feedly, Inoreader, NetNewsWire and others.</span></button>
       </div>`;
     document.body.appendChild(el);
@@ -1540,7 +1539,8 @@
       closeAddMenu();
       if (act === "browse") openPublicPackPicker();
       else if (act === "feed") jumpToAddFeed();
-      else if (act === "create") { switchTab("sources"); openCreateFlow(); }
+      else if (act === "create") { markTipDone("build"); switchTab("sources"); openCreateFlow(); }
+      else if (act === "feeds") switchTab("sources");
       else if (act === "import") openImportSheet();
     });
   }
@@ -1576,13 +1576,13 @@
     if (activeTab !== "read" || (getReadDisplay() === "classic" && getLayoutMode() === "desktop")) { el.hidden = true; return; }
     const pills = await getSprayBarPills();
     el.hidden = false;
-    el.innerHTML = `<button class="spray-pill spray-pill-menu" data-key="__menu" aria-haspopup="dialog">+ Add</button>` + pills.map(p => {
+    el.innerHTML = pills.map(p => {
       const active = activeSprayKeys.has(p.key);
       return `
         <button class="spray-pill${active ? " active" : ""}" data-key="${escapeHtml(p.key)}" title="${escapeHtml(p.label)}">
           <span class="spray-pill-label">${escapeHtml(p.label)}</span>${p.removable ? `<span class="spray-pill-remove" data-remove-slug="${escapeHtml(p.key)}" title="Remove from your bar">×</span>` : (active && p.key !== "all" ? `<span class="spray-pill-x" data-key="${escapeHtml(p.key)}">×</span>` : "")}
         </button>`;
-    }).join("");
+    }).join("") + `<button class="spray-pill spray-pill-menu" data-key="__menu" aria-haspopup="dialog">+ Add</button>`;
     el.querySelectorAll(".spray-pill-x").forEach(x => {
       x.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -2895,7 +2895,8 @@
   // by how many different outlets cover them, then by newest story.
   const TOP5_MAX = 5;
   function top5Active() { return topN > 0 && relevanceAvailable(); }
-  let topClusters = []; // the three Top Stories groups (items newest first), for Full coverage
+  let topClusters = new Map(); // lead story id -> its group (items newest first), for Full coverage
+  let coverageView = null;     // {sid, ids, headline, scrollY} while the Full coverage screen is open
   function topPoolFor(shown, hours) {
     const cutoff = Date.now() - hours * 3600 * 1000;
     return shown.filter(d => relIsClusterable(d) && new Date(d.date || 0).getTime() >= cutoff).slice(0, 400);
@@ -2928,49 +2929,75 @@
     }
     const reps = new Set();
     const body = [];
-    topClusters = [];
-    res.clusters.slice(0, 3).forEach((c, i) => {
+    topClusters = new Map();
+    const srcCount = lensSources(shown).length;
+    const picked = res.clusters.slice(0, 3);
+    picked.forEach((c, i) => {
       const sorted = c.items.slice().sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
       const lead = sorted[0];
       sorted.forEach(o => reps.add(o)); // each story appears once; the rest sit behind Full coverage
-      const leadOutlet = (lead.outlet || lead.source || "").trim();
-      const also = (c.outlets || []).filter(o => o && o !== leadOutlet);
-      topClusters.push(sorted);
-      body.push({ d: lead, role: "normal", top: true, also, ci: i });
+      const outlets = (c.outlets || []).filter(Boolean);
+      topClusters.set(String(lead.id), { items: sorted, headline: lead.title || lead.headline || "" });
+      body.push({ d: lead, role: "normal", top: true, ci: i, num: i + 1, last: i === picked.length - 1,
+        others: Math.max(0, outlets.length - 1),
+        cov: { n: outlets.length, of: Math.max(srcCount, outlets.length) } });
     });
-    const head = { newCount: shown.filter(dispatchIsNew).length, srcCount: lensSources(shown).length, lens: lensName() };
+    const head = { newCount: shown.filter(dispatchIsNew).length, srcCount, lens: lensName() };
     if (!body.length) return { entries: [{ role: "group", stepper: true, head, none: true }], reps };
     return { entries: [{ role: "group", stepper: true, head }].concat(body), reps };
   }
   function topHeadHtml(e) {
     const h = e.head || { newCount: 0, srcCount: 0, lens: "" };
     const newBtn = h.newCount > 0 ? `<button type="button" class="top-new" id="topNewJump"><span class="top-new-dot" aria-hidden="true"></span>${h.newCount} new</button>` : "";
-    const src = `<button type="button" class="caption-link" id="srcCountBtn">${h.srcCount} source${h.srcCount === 1 ? "" : "s"}</button>`;
-    const rule = h.lens
-      ? `${escapeHtml(h.lens)} \u00b7 ${src} \u00b7 the 3 topics most of these sources cover`
-      : `The 3 topics most of your sources cover \u00b7 ${src}`;
-    const none = e.none ? `<div class="top-head-none">Nothing is covered by two or more of these sources right now. Newest first below.</div>` : "";
-    return `<div class="rel-group plain top-head"><div class="top-head-row"><div class="top-head-title">Top Stories</div>${newBtn}</div><div class="top-head-sub">${rule} \u00b7 <button type="button" class="caption-link" data-topdelta="-10">Turn off</button></div>${none}</div>`;
+    const who = h.lens ? `its ${h.srcCount} source${h.srcCount === 1 ? "" : "s"}` : `your ${h.srcCount} source${h.srcCount === 1 ? "" : "s"}`;
+    const count = `<button type="button" class="caption-link" id="srcCountBtn">${who}</button>`;
+    const rule = `${h.lens ? escapeHtml(h.lens) + " \u00b7 ranked" : "Ranked"} by how many of ${count} cover each \u00b7 <button type="button" class="caption-link" data-topdelta="-10">Turn off</button>`;
+    const none = e.none ? `<div class="ts-none">None of these sources cover the same story yet. Newest first below.</div>` : "";
+    return `<div class="rel-group plain top-head ts-head"><div class="ts-band"><span class="ts-band-title">TOP STORIES</span>${newBtn}</div><div class="ts-rule">${rule}</div>${none}</div>`;
+  }
+  function coverageHeadHtml(c) {
+    const back = `<button type="button" class="cov-back" id="covBack">\u2039 Top Stories</button>`;
+    if (c.empty) {
+      return `<div class="rel-group plain cov-head">${back}<h2 class="cov-title">${escapeHtml(c.headline)}</h2><div class="cov-sub">None of ${escapeHtml(c.lens || "these")}${c.lens ? "\u2019s" : ""} ${c.srcCount} sources covered this yet \u00b7 <button type="button" class="caption-link" id="covShowAll">Show All</button></div></div>`;
+    }
+    return `<div class="rel-group plain cov-head">${back}<h2 class="cov-title">${escapeHtml(c.headline)}</h2><div class="cov-sub">${c.n} source${c.n === 1 ? "" : "s"} \u00b7 every source on this story, newest first</div></div>`;
+  }
+  function coverageEntries(shown) {
+    const ids = coverageView.ids;
+    const items = shown.filter(d => ids.has(String(d.id))).sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
+    const outlets = new Set(items.map(d => (d.outlet || d.source || "").trim()).filter(Boolean));
+    return [{ role: "group", coverage: { headline: coverageView.headline, n: outlets.size, empty: !items.length, lens: lensName(), srcCount: lensSources(shown).length } }]
+      .concat(items.map(d => ({ d, role: "normal" })));
+  }
+  function packsIncludedLine() {
+    try {
+      const names = (sprayBarData && Array.isArray(sprayBarData.sprays) ? sprayBarData.sprays : []).map(x => x && x.name).filter(Boolean).slice(0, 8);
+      return names.length ? ` All includes the Packs you follow: ${names.map(escapeHtml).join(", ")}.` : "";
+    } catch (_) { return ""; }
   }
   function openSourcesSheet() {
     const rows = lensSources(lastAllShown || []);
     const lens = lensName();
     const el = openOpmlSheet(`
       <div class="spray-picker-head"><span><strong>${escapeHtml(lens || "Your sources")}</strong></span><button class="spray-picker-close" id="tuneClose" aria-label="Close">\u00d7</button></div>
-      <p class="spray-picker-sub">${rows.length} source${rows.length === 1 ? "" : "s"} with stories loaded here, latest post first.</p>
+      <p class="spray-picker-sub">${rows.length} source${rows.length === 1 ? "" : "s"} with stories loaded here, latest post first.${lens ? "" : packsIncludedLine()}</p>
       <ul class="src-list">${rows.map(([o, t]) => `<li><span>${escapeHtml(o)}</span><span class="src-time">${t ? relTime(new Date(t).toISOString()) : ""}</span></li>`).join("")}</ul>`);
     el.querySelector("#tuneClose").addEventListener("click", closeTuneSheet);
     el.addEventListener("click", (ev) => { if (ev.target === el) closeTuneSheet(); });
   }
-  function openFullCoverage(ci) {
-    const items = topClusters[ci];
-    if (!items || !items.length) return;
-    const el = openOpmlSheet(`
-      <div class="spray-picker-head"><span><strong>Full coverage</strong></span><button class="spray-picker-close" id="tuneClose" aria-label="Close">\u00d7</button></div>
-      <p class="spray-picker-sub">Every source on this story, newest first.</p>
-      <ul class="cov-list">${items.map(d => `<li><a href="${escapeHtml(d.link || "#")}" target="_blank" rel="noopener"><span class="cov-meta">${escapeHtml((d.outlet || d.source || "").trim())} \u00b7 ${relTime(d.date)}</span><span class="cov-title">${escapeHtml(d.title || d.headline || "")}</span></a></li>`).join("")}</ul>`);
-    el.querySelector("#tuneClose").addEventListener("click", closeTuneSheet);
-    el.addEventListener("click", (ev) => { if (ev.target === el) closeTuneSheet(); });
+  function openFullCoverage(sid) {
+    const c = topClusters.get(String(sid));
+    if (!c || !c.items.length) return;
+    coverageView = { sid: String(sid), ids: new Set(c.items.map(x => String(x.id))), headline: c.headline, scrollY: window.scrollY || 0 };
+    markTipDone("cov");
+    renderReadBody(lastAllShown, lastTrending);
+    window.scrollTo(0, 0);
+  }
+  function closeFullCoverage() {
+    const y = coverageView ? coverageView.scrollY : 0;
+    coverageView = null;
+    renderReadBody(lastAllShown, lastTrending);
+    window.scrollTo(0, y);
   }
   function jumpToFirstNew() {
     const dots = Array.from(document.querySelectorAll("#main .new-dot"));
@@ -2979,12 +3006,14 @@
     target.scrollIntoView({ block: "center", behavior: "smooth" });
   }
   document.addEventListener("click", (ev) => {
-    const t = ev.target.closest && ev.target.closest("#srcCountBtn, #topNewJump, .mc-fullcov");
+    const t = ev.target.closest && ev.target.closest("#srcCountBtn, #topNewJump, .mc-fullcov, #covBack, #covShowAll");
     if (!t) return;
     ev.stopPropagation();
     if (t.id === "srcCountBtn") openSourcesSheet();
     else if (t.id === "topNewJump") jumpToFirstNew();
-    else openFullCoverage(parseInt(t.dataset.ci, 10));
+    else if (t.id === "covBack") closeFullCoverage();
+    else if (t.id === "covShowAll") toggleActiveSpray("all");
+    else openFullCoverage(t.dataset.sid);
   });
   // Stories-row filter: tapping a Top source tile shows only that source in the
   // main list (session only, printed in the row, one tap to clear).
@@ -2993,11 +3022,12 @@
   let lastAllShown = [];
   let lastTrending = new Map();
   function readEntries(shown, foldOn) {
+    if (coverageView) return coverageEntries(shown);
     if (storyFilter) return shown.map(d => ({ d, role: "normal" }));
     if (!top5Active() || oldestFirstActive()) return readEntriesBase(shown, foldOn);
     const t5 = top5Entries(shown);
     const base = readEntriesBase(shown.filter(d => !t5.reps.has(d)), foldOn);
-    const sep = base.length && base[0].role === "group" ? [] : [{ role: "group", plain: true, label: "Everything else, newest first" }];
+    const sep = base.length && base[0].role === "group" ? [] : [{ role: "group", divider: true }];
     return t5.entries.concat(sep, base);
   }
   function readEntriesBase(shown, foldOn) {
@@ -3038,6 +3068,8 @@
     return `<div class="read-footnote">* ${c.defs.map(capWord).join(", ")} is muted by default${onVideos ? (onPodcasts() ? " in episode titles" : " in video titles") : ""}. <button type="button" class="caption-link" id="readFootnoteLink">See or turn off</button></div>`;
   }
   function relGroupHtml(e) {
+    if (e.coverage) return coverageHeadHtml(e.coverage);
+    if (e.divider) return `<div class="ts-divider">EVERYTHING ELSE \u00b7 NEWEST FIRST</div>`;
     if (e.stepper) return topHeadHtml(e);
     if (e.moreTopics) return `<div class="rel-group plain top-more">${e.canMore ? `<button type="button" class="caption-link top-more-btn" data-topdelta="3">Show more topics</button>` : ""}${topN > 3 ? `${e.canMore ? " \u00b7 " : ""}<button type="button" class="caption-link top-more-btn" data-topdelta="-3">Show fewer</button>` : ""}</div>`;
     if (e.plain) return `<div class="rel-group plain"><div class="rel-group-label">${escapeHtml(e.label)}</div></div>`;
@@ -3203,6 +3235,47 @@
 
   // One-time "three things to try" card at the top of Read (phone layouts).
   // Dismissal lives on the device only; nothing is sent anywhere.
+  // One short line under the Packs row that teaches one thing per visit, then retires.
+  // A visit is the first open on a new calendar day. State stays on this device and
+  // records only which tip was shown and which actions were done, never what was read.
+  const TIPS_KEY = "source_tips_v1";
+  const TIP_TEXT = {
+    1: "Tap a Pack above for just those sources.",
+    2: "Build your own Pack from the sources you read first. + Add",
+    3: "Tap Full coverage under any Top Story to see every source on it.",
+  };
+  function tipsState() { try { return JSON.parse(localStorage.getItem(TIPS_KEY) || "{}") || {}; } catch (_) { return {}; } }
+  function saveTips(t) { try { localStorage.setItem(TIPS_KEY, JSON.stringify(t)); } catch (_) {} }
+  function localDay() { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+  function markTipDone(kind) {
+    const id = { pack: 1, build: 2, cov: 3 }[kind];
+    if (!id) return;
+    const t = tipsState(); t.done = t.done || {};
+    if (!t.done[id]) { t.done[id] = true; saveTips(t); }
+    const el = document.getElementById("tipLine");
+    if (el && el.dataset.tip === String(id)) el.hidden = true;
+  }
+  function maybeTipLine() {
+    try {
+      const cap = document.getElementById("readPromiseCaption");
+      let el = document.getElementById("tipLine");
+      const hide = () => { if (el) el.hidden = true; };
+      if (activeTab !== "read" || coverageView || getLayoutMode() === "desktop" || document.querySelector(".onboarding") || !cap) return hide();
+      document.getElementById("firstCard")?.remove();
+      const t = tipsState(); const today = localDay();
+      t.first = t.first || today; t.byDay = t.byDay || {}; t.done = t.done || {};
+      const age = Math.round((Date.parse(today) - Date.parse(t.first)) / 86400000);
+      let id = t.byDay[today];
+      if (!id && age < 14) {
+        id = [1, 2, 3].find(n => !t.done[n] && !Object.values(t.byDay).includes(n));
+        if (id) t.byDay[today] = id;
+      }
+      saveTips(t);
+      if (!el) { el = document.createElement("div"); el.id = "tipLine"; el.className = "tip-line"; cap.insertAdjacentElement("afterend", el); }
+      if (!id || t.done[id] || age >= 14) return hide();
+      el.dataset.tip = String(id); el.textContent = TIP_TEXT[id]; el.hidden = false;
+    } catch (_) {}
+  }
   function maybeFirstSessionCard() {
     try {
       if (activeTab !== "read" || getLayoutMode() === "desktop") return;
@@ -3242,7 +3315,7 @@
     renderReadBodyCore(shown, trendingLinks);
     placeGetAppInline();
     maybeStoriesRow();
-    maybeFirstSessionCard();
+    maybeTipLine();
   }
   function renderReadBodyCore(shown, trendingLinks) {
     lastShown = shown;
@@ -3764,7 +3837,7 @@
       if (e.role === "group") return relGroupHtml(e);
       const d = e.d;
       const isTop = !!e.top;
-      const isHero = e.sub ? false : (isTop ? !!d.link : (scroll ? !!d.link : (!heroDispatch && !!d.link)));
+      const isHero = e.sub ? false : (isTop ? (e.ci === 0 && !!d.link) : (scroll ? !!d.link : (!heroDispatch && !!d.link)));
       if (isHero) { if (!heroDispatch && !isTop) heroDispatch = d; heroList.push(d); }
       const id = escapeHtml(String(d.id));
       const title = escapeHtml(d.title || d.headline || "");
@@ -3772,13 +3845,14 @@
       const excerpt = (d.excerpt || "").trim().slice(0, 600);
       const support = tipSubscribeInfo(d);
       const rowHtml = `
-        <div class="mc-row${mobileClassicSeen.has(String(d.id)) ? " seen" : ""}${isTop ? " mc-top" : ""}${e.sub ? " mc-sub" : ""}" data-id="${id}">
+        <div class="mc-row${mobileClassicSeen.has(String(d.id)) ? " seen" : ""}${isTop ? " mc-top ts-s" + e.num + (e.ci === 0 ? " ts-lead" : "") + (e.last ? " ts-last" : "") : ""}${e.sub ? " mc-sub" : ""}" data-id="${id}">
+          ${isTop && e.ci !== 0 ? `<span class="ts-num" aria-hidden="true">${e.num}</span>` : ""}
           <button type="button" class="mc-head" aria-expanded="false">
-            <span class="mc-meta"><span class="mc-source">${outlet}${isTop && e.also && e.also.length ? " \u00b7 also " + e.also.slice(0, 2).map(escapeHtml).join(", ") + (e.also.length > 2 ? `, +${e.also.length - 2}` : "") : ""}</span><span class="mc-time">${relTime(d.date)}</span></span>
+            <span class="mc-meta"><span class="mc-source">${isTop && e.ci === 0 ? e.num + " \u00b7 " : ""}${outlet}${isTop && e.others > 0 ? `, +${e.others}` : ""}</span><span class="mc-time">${relTime(d.date)}</span></span>
             <span class="mc-title">${newDotHtml(d)}${title}</span>
           </button>
           ${tuneButton(d, "mc-more")}
-          ${isTop && e.ci != null ? `<button type="button" class="mc-fullcov" data-ci="${e.ci}">Full coverage \u203a</button>` : ""}
+          ${isTop && e.cov ? `<div class="ts-cov"><div class="ts-bar" role="img" aria-label="${e.cov.n} of ${e.cov.of} sources"><i style="width:${Math.min(100, Math.max(4, Math.round(100 * e.cov.n / e.cov.of)))}%"></i></div><div class="ts-cov-row"><span class="ts-cov-label">${e.cov.n} of ${e.cov.of} sources</span><button type="button" class="mc-fullcov" data-sid="${id}">Full coverage \u203a</button></div></div>` : ""}
           ${isHero ? `<img class="mc-hero" id="hero-${id}" alt="" onload="if(this.naturalWidth<120){n38DropPicture(this)}else{this.classList.add('loaded')}" onerror="n38DropPicture(this)">` : ""}
           <div class="mc-body" hidden>
             ${d.link ? `<a class="mc-img-link" href="${escapeHtml(d.link)}" target="_blank" rel="noopener"><img class="mc-img" id="thumb-${id}" alt="" ${d.image_url ? `data-src="${escapeHtml(d.image_url)}"` : ""} onload="this.classList.add('loaded')" onerror="this.remove()"></a>` : ""}
@@ -6244,6 +6318,7 @@
     if (document.body.dataset.layout !== "desktop") window.scrollTo(0, 0);
   }
   async function maybeStoriesRow() {
+    if (coverageView) { document.getElementById("storiesRow")?.remove(); return; }
     try {
       if (activeTab !== "read") return;
       const main = document.getElementById("main");
