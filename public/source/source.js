@@ -149,6 +149,22 @@
   // Safari already gets Apple's own Smart App Banner from the
   // apple-itunes-app meta tag, so the strip stays out of its way there.
   // ---------------------------------------------------------------
+  let getAppInlineHtml = "";
+  function placeGetAppInline() {
+    if (!getAppInlineHtml || document.querySelector(".get-app-inline")) return;
+    const lastTop = Array.from(document.querySelectorAll("#main .mc-list .mc-row.mc-top")).pop();
+    if (!lastTop) return;
+    const d = document.createElement("div");
+    d.className = "get-app-inline";
+    d.innerHTML = getAppInlineHtml;
+    lastTop.insertAdjacentElement("afterend", d);
+    const x = d.querySelector(".get-app-x");
+    if (x) x.addEventListener("click", () => {
+      getAppInlineHtml = "";
+      d.remove();
+      try { localStorage.setItem("sourceGetAppDismissed", "1"); } catch (e) { /* ignore */ }
+    });
+  }
   function initGetAppStrip() {
     const el = document.getElementById("getAppStrip");
     if (!el) return;
@@ -171,9 +187,11 @@
     }
     el.innerHTML = `<a class="get-app-link" href="${href}" ${href.startsWith("http") ? 'target="_blank" rel="noopener"' : ""}>${label} &rarr;</a>` +
       `<button type="button" class="get-app-x" aria-label="Dismiss">&times;</button>`;
-    el.hidden = false;
+    el.hidden = true; // shown inline under the three Top Stories instead (see placeGetAppInline)
+    getAppInlineHtml = el.innerHTML;
     el.querySelector(".get-app-x").addEventListener("click", () => {
-      el.hidden = true;
+      getAppInlineHtml = "";
+      document.querySelectorAll(".get-app-inline").forEach(n => n.remove());
       try { localStorage.setItem("sourceGetAppDismissed", "1"); } catch (e) { /* ignore */ }
     });
   }
@@ -334,6 +352,54 @@
   function saveReadColumns() {
     localStorage.setItem(READ_COLUMNS_KEY, JSON.stringify(readColumns));
   }
+
+  // ---------------------------------------------------------------
+  // Display sheet (sliders icon in the header). Replaces the old VIEW menu.
+  // Row width only exists on tablets and desktop; phones never see that row.
+  // ---------------------------------------------------------------
+  const ROW_WIDTH_KEY = "source_row_width";
+  const IMAGES_OFF_KEY = "source_images_off";
+  function getRowWidth() {
+    try { const v = localStorage.getItem(ROW_WIDTH_KEY); if (v === "wide" || v === "full") return v; } catch (_) {}
+    return "comfortable";
+  }
+  function applyDisplayPrefs() {
+    document.body.dataset.rowwidth = getRowWidth();
+    let off = false;
+    try { off = localStorage.getItem(IMAGES_OFF_KEY) === "1"; } catch (_) {}
+    document.body.classList.toggle("imgs-off", off);
+  }
+  function openDisplaySheet() {
+    applyDisplayPrefs();
+    const wide = window.innerWidth >= 768;
+    const rw = getRowWidth();
+    const mode = getReadDisplay();
+    const imgsOff = document.body.classList.contains("imgs-off");
+    const seg = (items, cur, attr) => `<div class="disp-seg">${items.map(([v, l]) => `<button type="button" class="disp-opt${v === cur ? " on" : ""}" data-${attr}="${v}">${l}</button>`).join("")}</div>`;
+    const styles = [["headlines", "Headlines"], ["expanded", "Expanded"], ["scroll", "Scroll"], ["classic", "Classic"]];
+    if (getLayoutMode() === "desktop") styles.splice(3, 0, ["columns", "Columns"]);
+    const relOk = relevanceAvailable();
+    const el = openOpmlSheet(`
+      <div class="spray-picker-head"><span><strong>Display</strong></span><button class="spray-picker-close" id="tuneClose" aria-label="Close">\u00d7</button></div>
+      ${wide ? `<div class="disp-row"><div class="disp-label">Row width<span>Tablets and desktop</span></div>${seg([["comfortable", "Comfortable"], ["wide", "Wide"], ["full", "Full"]], rw, "rw")}</div>` : ""}
+      <div class="disp-row"><div class="disp-label">List style<span>How stories are laid out</span></div>${seg(styles, mode, "ls")}</div>
+      <div class="disp-row disp-inline"><div class="disp-label">Top Stories<span>The 3 topics most of your sources cover</span></div><button type="button" class="disp-switch${topN > 0 ? " on" : ""}" id="dispTop" role="switch" aria-checked="${topN > 0}">${topN > 0 ? "On" : "Off"}</button></div>
+      <div class="disp-row disp-inline"><div class="disp-label">Images<span>Show pictures on stories</span></div><button type="button" class="disp-switch${imgsOff ? "" : " on"}" id="dispImgs" role="switch" aria-checked="${!imgsOff}">${imgsOff ? "Off" : "On"}</button></div>
+      <div class="disp-row"><div class="disp-label">Sort<span>${relevanceActive() ? "Stories your sources agree on come first, then newest first." : "Newest first. Nothing reorders your news except you."}</span></div>${relOk ? seg([["time", "Time"], ["rel", "Relevance"]], relevanceActive() ? "rel" : "time", "sort") : ""}</div>
+      <button type="button" class="disp-link" id="dispMutes">Muted words and hidden sources</button>
+      <button type="button" class="disp-link" id="dispImport">Import your feeds</button>`);
+    const again = () => openDisplaySheet();
+    el.querySelector("#tuneClose").addEventListener("click", closeTuneSheet);
+    el.addEventListener("click", (ev) => { if (ev.target === el) closeTuneSheet(); });
+    el.querySelectorAll("[data-rw]").forEach(b => b.addEventListener("click", () => { try { localStorage.setItem(ROW_WIDTH_KEY, b.dataset.rw); } catch (_) {} applyDisplayPrefs(); again(); }));
+    el.querySelectorAll("[data-ls]").forEach(b => b.addEventListener("click", () => { closeTuneSheet(); setReadDisplay(b.dataset.ls); }));
+    el.querySelectorAll("[data-sort]").forEach(b => b.addEventListener("click", () => { setRelevance(b.dataset.sort === "rel"); again(); }));
+    el.querySelector("#dispTop").addEventListener("click", () => { setTopN(topN > 0 ? 0 : 3); again(); });
+    el.querySelector("#dispImgs").addEventListener("click", () => { try { localStorage.setItem(IMAGES_OFF_KEY, imgsOff ? "0" : "1"); } catch (_) {} applyDisplayPrefs(); again(); });
+    el.querySelector("#dispMutes").addEventListener("click", () => { closeTuneSheet(); openYourFeedScreen(); });
+    el.querySelector("#dispImport").addEventListener("click", () => { closeTuneSheet(); openImportSheet(); });
+  }
+  applyDisplayPrefs();
 
   function renderViewMenu() {
     const el = document.getElementById("viewMenu");
@@ -1402,15 +1468,10 @@
   }
 
   function toggleActiveSpray(key) {
-    if (key === "all") {
-      activeSprayKeys = new Set(["all"]);
-    } else if (activeSprayKeys.has(key)) {
-      activeSprayKeys.delete(key);
-      if (activeSprayKeys.size === 0) activeSprayKeys.add("all");
-    } else {
-      activeSprayKeys.delete("all");
-      activeSprayKeys.add(key);
-    }
+    // A pill is a lens: tapping one swaps the whole feed to that Pack's sources.
+    // Tapping the lens you are already on goes back to All.
+    if (key === "all" || activeSprayKeys.has(key)) activeSprayKeys = new Set(["all"]);
+    else activeSprayKeys = new Set([key]);
     persistActiveSprayKeys();
     selectedDispatch = null;
     renderRead();
@@ -2034,8 +2095,13 @@
       elOF.innerHTML += ` <button type="button" class="caption-link" id="oldestToggle">Read oldest first</button>`;
     }
     const el = document.getElementById("readPromiseCaption");
-    if (el && top5Active()) el.innerHTML += ` \u00b7 Top Stories on \u00b7 <button type="button" class="caption-link" data-topdelta="-10">Turn off</button>`;
+    if (el && top5Active()) {
+      el.innerHTML = el.innerHTML.replace("Sorted by time.", "").replace(/^[\s.\u00b7]+/, "");
+      el.hidden = !el.textContent.trim();
+    } else if (el && (activeTab === "read" || activeTab === "videos")) el.hidden = false;
+    if (el && top5Active()) { /* rule printed in the Top Stories heading */ }
     else if (el && topN === 0 && relevanceAvailable()) el.innerHTML += ` \u00b7 <button type="button" class="caption-link" id="topOnBtn">Turn Top Stories on</button>`;
+    if (el && topN === 0 && relevanceAvailable()) el.innerHTML = el.innerHTML.replace("Sorted by time. \u00b7", "Sorted by time \u00b7");
    ;
     if (!relevanceActive()) return;
     if (el) el.innerHTML = el.innerHTML.replace("Sorted by time.", "Sorted by relevance: stories your sources agree on come first.");
@@ -2829,25 +2895,97 @@
   // by how many different outlets cover them, then by newest story.
   const TOP5_MAX = 5;
   function top5Active() { return topN > 0 && relevanceAvailable(); }
+  let topClusters = []; // the three Top Stories groups (items newest first), for Full coverage
+  function topPoolFor(shown, hours) {
+    const cutoff = Date.now() - hours * 3600 * 1000;
+    return shown.filter(d => relIsClusterable(d) && new Date(d.date || 0).getTime() >= cutoff).slice(0, 400);
+  }
+  function lensName() {
+    const keys = Array.from(activeSprayKeys);
+    if (keys.length !== 1 || keys[0] === "all") return "";
+    const k = keys[0];
+    if (k === "__bluesky") return "Best of Bluesky";
+    const meta = mixMetaCache.get(k);
+    return sprayDisplayName(k, (meta && meta.name) || (k === OFFICIAL_NEWS_SLUG ? "Headlines" : k));
+  }
+  function lensSources(shown) {
+    const m = new Map();
+    shown.forEach(d => {
+      const o = (d.outlet || d.source || "").trim();
+      if (!o || /^bsky-|^yt-/.test(String(d.id))) return;
+      const t = new Date(d.date || 0).getTime();
+      if (!m.has(o) || t > m.get(o)) m.set(o, t);
+    });
+    return Array.from(m.entries()).sort((a, b) => b[1] - a[1]);
+  }
   function top5Entries(shown) {
-    const res = relCluster(relPoolFor(shown));
+    // Exactly three groups. A group needs two or more different sources (relCluster
+    // already requires that). Last 24 hours, widening to 48 if fewer than three qualify.
+    let res = relCluster(topPoolFor(shown, 24));
+    if (res.clusters.length < 3) {
+      const wide = relCluster(topPoolFor(shown, 48));
+      if (wide.clusters.length > res.clusters.length) res = wide;
+    }
     const reps = new Set();
     const body = [];
-    res.clusters.slice(0, topN).forEach(c => {
+    topClusters = [];
+    res.clusters.slice(0, 3).forEach((c, i) => {
       const sorted = c.items.slice().sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
       const lead = sorted[0];
-      reps.add(lead);
+      sorted.forEach(o => reps.add(o)); // each story appears once; the rest sit behind Full coverage
       const leadOutlet = (lead.outlet || lead.source || "").trim();
-      const also = (c.outlets || []).filter(o => o && o !== leadOutlet).slice(0, 3);
-      body.push({ d: lead, role: "normal", top: true, also });
-      // The rest of the topic sits right under its lead story, newest first.
-      sorted.slice(1, 5).forEach(o => { reps.add(o); body.push({ d: o, role: "normal", sub: true }); });
+      const also = (c.outlets || []).filter(o => o && o !== leadOutlet);
+      topClusters.push(sorted);
+      body.push({ d: lead, role: "normal", top: true, also, ci: i });
     });
-    const canMore = res.clusters.length > topN && topN < 10;
-    if (body.length && (canMore || topN > 3)) body.push({ role: "group", moreTopics: true, canMore });
-    if (!body.length) return { entries: [{ role: "group", plain: true, label: "Top Stories: nothing is covered by two or more of your sources right now." }], reps };
-    return { entries: [{ role: "group", stepper: true }].concat(body), reps };
+    const head = { newCount: shown.filter(dispatchIsNew).length, srcCount: lensSources(shown).length, lens: lensName() };
+    if (!body.length) return { entries: [{ role: "group", stepper: true, head, none: true }], reps };
+    return { entries: [{ role: "group", stepper: true, head }].concat(body), reps };
   }
+  function topHeadHtml(e) {
+    const h = e.head || { newCount: 0, srcCount: 0, lens: "" };
+    const newBtn = h.newCount > 0 ? `<button type="button" class="top-new" id="topNewJump"><span class="top-new-dot" aria-hidden="true"></span>${h.newCount} new</button>` : "";
+    const src = `<button type="button" class="caption-link" id="srcCountBtn">${h.srcCount} source${h.srcCount === 1 ? "" : "s"}</button>`;
+    const rule = h.lens
+      ? `${escapeHtml(h.lens)} \u00b7 ${src} \u00b7 the 3 topics most of these sources cover`
+      : `The 3 topics most of your sources cover \u00b7 ${src}`;
+    const none = e.none ? `<div class="top-head-none">Nothing is covered by two or more of these sources right now. Newest first below.</div>` : "";
+    return `<div class="rel-group plain top-head"><div class="top-head-row"><div class="top-head-title">Top Stories</div>${newBtn}</div><div class="top-head-sub">${rule} \u00b7 <button type="button" class="caption-link" data-topdelta="-10">Turn off</button></div>${none}</div>`;
+  }
+  function openSourcesSheet() {
+    const rows = lensSources(lastAllShown || []);
+    const lens = lensName();
+    const el = openOpmlSheet(`
+      <div class="spray-picker-head"><span><strong>${escapeHtml(lens || "Your sources")}</strong></span><button class="spray-picker-close" id="tuneClose" aria-label="Close">\u00d7</button></div>
+      <p class="spray-picker-sub">${rows.length} source${rows.length === 1 ? "" : "s"} with stories loaded here, latest post first.</p>
+      <ul class="src-list">${rows.map(([o, t]) => `<li><span>${escapeHtml(o)}</span><span class="src-time">${t ? relTime(new Date(t).toISOString()) : ""}</span></li>`).join("")}</ul>`);
+    el.querySelector("#tuneClose").addEventListener("click", closeTuneSheet);
+    el.addEventListener("click", (ev) => { if (ev.target === el) closeTuneSheet(); });
+  }
+  function openFullCoverage(ci) {
+    const items = topClusters[ci];
+    if (!items || !items.length) return;
+    const el = openOpmlSheet(`
+      <div class="spray-picker-head"><span><strong>Full coverage</strong></span><button class="spray-picker-close" id="tuneClose" aria-label="Close">\u00d7</button></div>
+      <p class="spray-picker-sub">Every source on this story, newest first.</p>
+      <ul class="cov-list">${items.map(d => `<li><a href="${escapeHtml(d.link || "#")}" target="_blank" rel="noopener"><span class="cov-meta">${escapeHtml((d.outlet || d.source || "").trim())} \u00b7 ${relTime(d.date)}</span><span class="cov-title">${escapeHtml(d.title || d.headline || "")}</span></a></li>`).join("")}</ul>`);
+    el.querySelector("#tuneClose").addEventListener("click", closeTuneSheet);
+    el.addEventListener("click", (ev) => { if (ev.target === el) closeTuneSheet(); });
+  }
+  function jumpToFirstNew() {
+    const dots = Array.from(document.querySelectorAll("#main .new-dot"));
+    const target = dots.find(x => !x.closest(".mc-top")) || dots[0];
+    if (!target) { toast("Nothing new since you last opened."); return; }
+    target.scrollIntoView({ block: "center", behavior: "smooth" });
+  }
+  document.addEventListener("click", (ev) => {
+    const t = ev.target.closest && ev.target.closest("#srcCountBtn, #topNewJump, .mc-fullcov");
+    if (!t) return;
+    ev.stopPropagation();
+    if (t.id === "srcCountBtn") openSourcesSheet();
+    else if (t.id === "topNewJump") jumpToFirstNew();
+    else openFullCoverage(parseInt(t.dataset.ci, 10));
+  });
   // Stories-row filter: tapping a Top source tile shows only that source in the
   // main list (session only, printed in the row, one tap to clear).
   let storyFilter = null; // { outlet, keys }
@@ -2900,7 +3038,7 @@
     return `<div class="read-footnote">* ${c.defs.map(capWord).join(", ")} is muted by default${onVideos ? (onPodcasts() ? " in episode titles" : " in video titles") : ""}. <button type="button" class="caption-link" id="readFootnoteLink">See or turn off</button></div>`;
   }
   function relGroupHtml(e) {
-    if (e.stepper) return `<div class="rel-group plain top-head"><div class="top-head-title">Top Stories</div><div class="top-head-sub">The topics most of your sources are covering</div></div>`;
+    if (e.stepper) return topHeadHtml(e);
     if (e.moreTopics) return `<div class="rel-group plain top-more">${e.canMore ? `<button type="button" class="caption-link top-more-btn" data-topdelta="3">Show more topics</button>` : ""}${topN > 3 ? `${e.canMore ? " \u00b7 " : ""}<button type="button" class="caption-link top-more-btn" data-topdelta="-3">Show fewer</button>` : ""}</div>`;
     if (e.plain) return `<div class="rel-group plain"><div class="rel-group-label">${escapeHtml(e.label)}</div></div>`;
     const names = e.outlets.slice(0, 5).map(escapeHtml).join(", ") + (e.outlets.length > 5 ? " and others" : "");
@@ -3011,7 +3149,8 @@
         await endSplash();
       }
       if (!Array.isArray(items) || items.length === 0) {
-        main.innerHTML = stateBlock({ glyph: "∅", title: "NO SIGNAL", body: "No dispatches available right now." });
+        const ln = lensName();
+        main.innerHTML = stateBlock({ glyph: "∅", title: ln ? "NO STORIES" : "NO SIGNAL", body: ln ? `No stories from ${ln} in the last 7 days.` : "No dispatches available right now." });
         return;
       }
       refreshFeedCaption(); // the Pack's details are known now (oldest-first offer)
@@ -3075,14 +3214,7 @@
       el.id = "firstCard";
       el.className = "first-card";
       el.innerHTML = `
-        <div class="first-card-title">A few things to try</div>
-        <ol class="first-card-list">
-          <li><button type="button" class="first-card-link" data-act="browse">Browse RSS Packs</button> and follow one in a tap.</li>
-          <li>Tap the <strong>\u22ef</strong> on any headline to show fewer stories from a source, hide it, or mute a word.</li>
-          <li>Top Stories at the top shows the topics most of your sources cover. Turn it off in the line under the pills.</li>
-          <li>Coming from another reader? <button type="button" class="first-card-link" data-act="import">Import your feeds</button>.</li>
-        </ol>
-        <button type="button" class="first-card-done" data-act="done">Got it</button>`;
+        <div class="first-line">New here? Tap a pill to read just that Pack. <button type="button" class="first-card-done" data-act="done">Got it</button></div>`;
       main.insertBefore(el, main.firstChild);
       el.addEventListener("click", (e) => {
         const b = e.target.closest("[data-act]");
@@ -3108,6 +3240,7 @@
     const dates = shown.map(d => new Date(d.date || 0).getTime()).filter(t => t > 0);
     readEndInfo = { n: shown.length, oldest: dates.length ? Math.min(...dates) : 0 };
     renderReadBodyCore(shown, trendingLinks);
+    placeGetAppInline();
     maybeStoriesRow();
     maybeFirstSessionCard();
   }
@@ -3641,10 +3774,11 @@
       const rowHtml = `
         <div class="mc-row${mobileClassicSeen.has(String(d.id)) ? " seen" : ""}${isTop ? " mc-top" : ""}${e.sub ? " mc-sub" : ""}" data-id="${id}">
           <button type="button" class="mc-head" aria-expanded="false">
-            <span class="mc-meta"><span class="mc-source">${outlet}${isTop && e.also && e.also.length ? " \u00b7 also " + e.also.map(escapeHtml).join(", ") : ""}</span><span class="mc-time">${relTime(d.date)}</span></span>
+            <span class="mc-meta"><span class="mc-source">${outlet}${isTop && e.also && e.also.length ? " \u00b7 also " + e.also.slice(0, 2).map(escapeHtml).join(", ") + (e.also.length > 2 ? `, +${e.also.length - 2}` : "") : ""}</span><span class="mc-time">${relTime(d.date)}</span></span>
             <span class="mc-title">${newDotHtml(d)}${title}</span>
           </button>
           ${tuneButton(d, "mc-more")}
+          ${isTop && e.ci != null ? `<button type="button" class="mc-fullcov" data-ci="${e.ci}">Full coverage \u203a</button>` : ""}
           ${isHero ? `<img class="mc-hero" id="hero-${id}" alt="" onload="if(this.naturalWidth<120){n38DropPicture(this)}else{this.classList.add('loaded')}" onerror="n38DropPicture(this)">` : ""}
           <div class="mc-body" hidden>
             ${d.link ? `<a class="mc-img-link" href="${escapeHtml(d.link)}" target="_blank" rel="noopener"><img class="mc-img" id="thumb-${id}" alt="" ${d.image_url ? `data-src="${escapeHtml(d.image_url)}"` : ""} onload="this.classList.add('loaded')" onerror="this.remove()"></a>` : ""}
@@ -6122,7 +6256,9 @@
       const el = document.createElement("div");
       el.id = "storiesRow";
       el.className = "stories-row";
-      host.insertAdjacentElement("afterbegin", el);
+      const lastTop = Array.from(host.querySelectorAll(".mc-list .mc-row.mc-top")).pop();
+      if (storyFilter || !lastTop) host.insertAdjacentElement("afterbegin", el);
+      else lastTop.insertAdjacentElement("afterend", el);
       const names = topPublicationNames();
       const wire = names.length ? await topPublicationWire() : [];
       if (activeTab !== "read" || !el.isConnected) { el.remove(); return; }
@@ -6145,14 +6281,14 @@
         const lead = list[0] || { outlet: active, source: active };
         capHtml = `<div class="stories-filter"><span class="stories-filter-text">${list.length ? "Showing only" : "Nothing lately from"} <strong>${escapeHtml(active)}</strong>${list.length ? ", newest first." : "."} Top Stories is paused.</span><span class="stories-filter-tools">${support ? `<a class="mc-support" href="${escapeHtml(support.url)}" target="_blank" rel="noopener" aria-label="${escapeHtml(support.label)}">Support</a>` : ""}${tuneButton(lead)}<button type="button" class="stories-filter-clear" id="storyClear">Show everything</button></span></div>`;
       } else {
-        capHtml = `<div class="stories-cap">${tiles.length ? "Top sources, latest post first. Tap one to read just that source. An orange dot means something new since you last opened it." : "Pick the sources you read first. They stay here, one tap away."}</div>`;
+        capHtml = tiles.length ? `<div class="stories-cap">Your top sources, latest post first. An orange dot means something new.</div>` : "";
+        if (!tiles.length) { el.remove(); return; }
       }
       el.innerHTML = `
-        <div class="stories-tiles">${tileHtml}<button type="button" class="story-tile story-add" id="storyAdd" aria-label="Add top sources"><span class="story-tile-box story-add-box">+</span><span class="story-tile-name">Add</span></button></div>
+        <div class="stories-tiles">${tileHtml}</div>
         ${capHtml}`;
       const strip = el.querySelector(".stories-tiles");
       if (strip && storyTilesScroll) { strip.scrollLeft = storyTilesScroll; storyTilesScroll = 0; }
-      el.querySelector("#storyAdd").addEventListener("click", () => openTopPicker());
       const clr = el.querySelector("#storyClear");
       if (clr) clr.addEventListener("click", () => { if (storyFilter) setStoryFilter(storyFilter.outlet); });
       el.querySelectorAll(".story-tile[data-outlet]").forEach(b => b.addEventListener("click", () => setStoryFilter(b.dataset.outlet)));
@@ -7988,7 +8124,6 @@
       if (!b) return;
       setTopN(b.id === "topOnBtn" ? 3 : topN + parseInt(b.dataset.topdelta, 10));
     });
-    mk("floatView", "View", "float-view", "viewMenuBtn");
     // Hide on a deliberate scroll down, show on a deliberate scroll up. Needs a real
     // run in one direction (28px) and ignores rubber-banding past the ends, so the
     // header and Find/View pills no longer flicker during momentum scrolling.
@@ -8218,7 +8353,7 @@
     initChrome();
 
     const feedsBtn = document.getElementById("feedsBtn");
-    if (feedsBtn) feedsBtn.addEventListener("click", () => openYourFeedScreen());
+    if (feedsBtn) feedsBtn.addEventListener("click", () => openDisplaySheet());
     const refreshBtn = document.getElementById("refreshBtn");
     if (refreshBtn) {
       refreshBtn.addEventListener("click", async () => {
