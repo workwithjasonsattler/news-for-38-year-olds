@@ -2896,6 +2896,13 @@
   const TOP5_MAX = 5;
   function top5Active() { return topN > 0 && relevanceAvailable(); }
   let topClusters = new Map(); // lead story id -> its group (items newest first), for Full coverage
+  let readLoadedAt = Date.now();
+  function updatedAgo() {
+    const m = Math.floor((Date.now() - readLoadedAt) / 60000);
+    if (m < 1) return "just now";
+    if (m < 60) return `${m}m ago`;
+    return `${Math.floor(m / 60)}h ago`;
+  }
   let coverageView = null;     // {sid, ids, headline, scrollY} while the Full coverage screen is open
   function topPoolFor(shown, hours) {
     const cutoff = Date.now() - hours * 3600 * 1000;
@@ -2922,10 +2929,14 @@
   function top5Entries(shown) {
     // Exactly three groups. A group needs two or more different sources (relCluster
     // already requires that). Last 24 hours, widening to 48 if fewer than three qualify.
-    let res = relCluster(topPoolFor(shown, 24));
-    if (res.clusters.length < 3) {
-      const wide = relCluster(topPoolFor(shown, 48));
-      if (wide.clusters.length > res.clusters.length) res = wide;
+    // Freshest window that yields three groups: the last 6 hours, then 12, 24 and 48.
+    // New stories therefore move in every time you open or refresh, while the rule stays
+    // the printed one (most sources covering it, ties newest).
+    let res = { clusters: [] };
+    for (const hours of [6, 12, 24, 48]) {
+      const r = relCluster(topPoolFor(shown, hours));
+      if (r.clusters.length > res.clusters.length) res = r;
+      if (r.clusters.length >= 3) break;
     }
     const reps = new Set();
     const body = [];
@@ -2951,7 +2962,7 @@
     const newBtn = h.newCount > 0 ? `<button type="button" class="top-new" id="topNewJump"><span class="top-new-dot" aria-hidden="true"></span>${h.newCount} new</button>` : "";
     const who = h.lens ? `its ${h.srcCount} source${h.srcCount === 1 ? "" : "s"}` : `your ${h.srcCount} source${h.srcCount === 1 ? "" : "s"}`;
     const count = `<button type="button" class="caption-link" id="srcCountBtn">${who}</button>`;
-    const rule = `${h.lens ? escapeHtml(h.lens) + " \u00b7 ranked" : "Ranked"} by how many of ${count} cover each \u00b7 <button type="button" class="caption-link" data-topdelta="-10">Turn off</button>`;
+    const rule = `${h.lens ? escapeHtml(h.lens) + " \u00b7 ranked" : "Ranked"} by how many of ${count} cover each \u00b7 Updated ${updatedAgo()} \u00b7 <button type="button" class="caption-link" data-topdelta="-10">Turn off</button>`;
     const none = e.none ? `<div class="ts-none">None of these sources cover the same story yet. Newest first below.</div>` : "";
     return `<div class="rel-group plain top-head ts-head"><div class="ts-band"><span class="ts-band-title">TOP STORIES</span>${newBtn}</div><div class="ts-rule">${rule}</div>${none}</div>`;
   }
@@ -3177,6 +3188,7 @@
         await ensureMyFeedLoaded();
         refreshFeedCaption();
         items = await fetchReadItems();
+        readLoadedAt = Date.now();
       } finally {
         await endSplash();
       }
@@ -8429,6 +8441,17 @@
 
     const feedsBtn = document.getElementById("feedsBtn");
     if (feedsBtn) feedsBtn.addEventListener("click", () => openDisplaySheet());
+    // Coming back to the app after a while shows fresh Top Stories without a manual refresh.
+    const backToApp = () => {
+      if (document.visibilityState === "hidden") return;
+      if (activeTab !== "read" || coverageView || document.querySelector(".onboarding")) return;
+      if (Date.now() - readLoadedAt > 10 * 60 * 1000) renderRead();
+    };
+    document.addEventListener("visibilitychange", backToApp);
+    window.addEventListener("pageshow", backToApp);
+    if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App) {
+      try { window.Capacitor.Plugins.App.addListener("appStateChange", (st) => { if (st && st.isActive) backToApp(); }); } catch (_) {}
+    }
     const refreshBtn = document.getElementById("refreshBtn");
     if (refreshBtn) {
       refreshBtn.addEventListener("click", async () => {
