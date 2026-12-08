@@ -379,8 +379,10 @@
     const relOk = relevanceAvailable();
     const el = openOpmlSheet(`
       <div class="spray-picker-head"><span><strong>Display</strong></span><button class="spray-picker-close" id="tuneClose" aria-label="Close">\u00d7</button></div>
-      <div class="disp-row"><div class="disp-label">Layout<span>For the feed below the three Top Stories</span></div>${seg(styles, mode, "ls")}</div>
+      <div class="disp-row"><div class="disp-label">Row view<span>For the feed below Top Stories</span></div>${seg(styles, mode, "ls")}</div>
       <div class="disp-row disp-inline"><div class="disp-label">Top Stories<span>The 3 topics most of your sources cover</span></div><button type="button" class="disp-switch${topN > 0 ? " on" : ""}" id="dispTop" role="switch" aria-checked="${topN > 0}">${topN > 0 ? "On" : "Off"}</button></div>
+      <div class="disp-row"><div class="disp-label">Top Stories look<span>Compact takes the least room</span></div>${seg([["compact", "Compact"], ["picture", "With picture"]], topStyle(), "tss")}</div>
+      <div class="disp-row"><div class="disp-label">Stories shown<span>At a time, then Next</span></div>${seg([["3", "3"], ["5", "5"]], String(topSize()), "tsn")}</div>
       <div class="disp-row disp-inline"><div class="disp-label">Images<span>Show pictures on stories</span></div><button type="button" class="disp-switch${imgsOff ? "" : " on"}" id="dispImgs" role="switch" aria-checked="${!imgsOff}">${imgsOff ? "Off" : "On"}</button></div>
       <div class="disp-row"><div class="disp-label">Sort<span>${relevanceActive() ? "Stories your sources agree on come first, then newest first." : "Newest first. Nothing reorders your news except you."}</span></div>${relOk ? seg([["time", "Time"], ["rel", "Relevance"]], relevanceActive() ? "rel" : "time", "sort") : ""}</div>
       <button type="button" class="disp-link" id="dispMutes">Muted words and hidden sources</button>
@@ -390,6 +392,8 @@
     el.addEventListener("click", (ev) => { if (ev.target === el) closeTuneSheet(); });
     el.querySelectorAll("[data-ls]").forEach(b => b.addEventListener("click", () => { closeTuneSheet(); setReadDisplay(b.dataset.ls); }));
     el.querySelectorAll("[data-sort]").forEach(b => b.addEventListener("click", () => { setRelevance(b.dataset.sort === "rel"); again(); }));
+    el.querySelectorAll("[data-tss]").forEach(b => b.addEventListener("click", () => { try { localStorage.setItem(TS_STYLE_KEY, b.dataset.tss); } catch (_) {} topPage = 0; renderReadBody(lastAllShown, lastTrending); again(); }));
+    el.querySelectorAll("[data-tsn]").forEach(b => b.addEventListener("click", () => { try { localStorage.setItem(TS_SIZE_KEY, b.dataset.tsn); } catch (_) {} topPage = 0; renderReadBody(lastAllShown, lastTrending); again(); }));
     el.querySelector("#dispTop").addEventListener("click", () => { setTopN(topN > 0 ? 0 : 3); again(); });
     el.querySelector("#dispImgs").addEventListener("click", () => { try { localStorage.setItem(IMAGES_OFF_KEY, imgsOff ? "0" : "1"); } catch (_) {} applyDisplayPrefs(); again(); });
     el.querySelector("#dispMutes").addEventListener("click", () => { closeTuneSheet(); openYourFeedScreen(); });
@@ -1583,6 +1587,8 @@
           <span class="spray-pill-label">${escapeHtml(p.label)}</span>${p.removable ? `<span class="spray-pill-remove" data-remove-slug="${escapeHtml(p.key)}" title="Remove from your bar">×</span>` : (active && p.key !== "all" ? `<span class="spray-pill-x" data-key="${escapeHtml(p.key)}">×</span>` : "")}
         </button>`;
     }).join("") + `<button class="spray-pill spray-pill-menu" data-key="__menu" aria-haspopup="dialog">+ Add</button>`;
+    const actPill = el.querySelector(".spray-pill.active");
+    el.scrollLeft = actPill ? Math.max(0, actPill.offsetLeft - 16) : 0;
     el.querySelectorAll(".spray-pill-x").forEach(x => {
       x.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -2896,6 +2902,14 @@
   const TOP5_MAX = 5;
   function top5Active() { return topN > 0 && relevanceAvailable(); }
   let topClusters = new Map(); // lead story id -> its group (items newest first), for Full coverage
+  const TS_STYLE_KEY = "source_ts_style", TS_SIZE_KEY = "source_ts_size";
+  function topStyle() { try { return localStorage.getItem(TS_STYLE_KEY) === "picture" ? "picture" : "compact"; } catch (_) { return "compact"; } }
+  function topSize() { try { return localStorage.getItem(TS_SIZE_KEY) === "5" ? 5 : 3; } catch (_) { return 3; } }
+  let topPage = 0;            // 0 = stories 1 to 3, 1 = 4 to 6 ...
+  let topWatch = null;        // set by Refresh: remember the top three so we can say if nothing new came in
+  let topNothingNew = false;
+  let currentTopKey = "";
+  const TOP_STORIES_CAP = 12;
   let readLoadedAt = Date.now();
   function updatedAgo() {
     const m = Math.floor((Date.now() - readLoadedAt) / 60000);
@@ -2927,44 +2941,66 @@
     return Array.from(m.entries()).sort((a, b) => b[1] - a[1]);
   }
   function top5Entries(shown) {
-    // Exactly three groups. A group needs two or more different sources (relCluster
-    // already requires that). Last 24 hours, widening to 48 if fewer than three qualify.
-    // Freshest window that yields three groups: the last 6 hours, then 12, 24 and 48.
-    // New stories therefore move in every time you open or refresh, while the rule stays
-    // the printed one (most sources covering it, ties newest).
+    // Ranked list of stories two or more sources cover, shown three at a time (cap 12).
+    // Freshest window that yields three groups: last 6 hours, then 12, 24, 48.
     let res = { clusters: [] };
     for (const hours of [6, 12, 24, 48]) {
       const r = relCluster(topPoolFor(shown, hours));
       if (r.clusters.length > res.clusters.length) res = r;
-      if (r.clusters.length >= 3) break;
+      if (r.clusters.length >= topSize()) break;
     }
+    // Later pages can reach further back: add 48-hour groups that share nothing with the first list.
+    let ranked = res.clusters.slice();
+    if (ranked.length < TOP_STORIES_CAP) {
+      const used = new Set();
+      ranked.forEach(c => c.items.forEach(o => used.add(String(o.id))));
+      relCluster(topPoolFor(shown, 48)).clusters.forEach(c => {
+        if (ranked.length < TOP_STORIES_CAP && !c.items.some(o => used.has(String(o.id)))) { ranked.push(c); c.items.forEach(o => used.add(String(o.id))); }
+      });
+    }
+    ranked = ranked.slice(0, TOP_STORIES_CAP);
+    const total = ranked.length;
+    const size = topSize();
+    const pages = Math.max(1, Math.ceil(total / size));
+    if (topPage >= pages) topPage = pages - 1;
+    if (topPage < 0) topPage = 0;
+    const key = ranked.slice(0, size).map(c => String(c.items.slice().sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0))[0].id)).join("|");
+    if (topWatch) { topNothingNew = key === topWatch.before; topWatch = null; }
+    currentTopKey = key;
     const reps = new Set();
     const body = [];
     topClusters = new Map();
     const srcCount = lensSources(shown).length;
-    const picked = res.clusters.slice(0, 3);
+    const from = topPage * size;
+    const picked = ranked.slice(from, from + size);
+    const paged = total > size;
     picked.forEach((c, i) => {
       const sorted = c.items.slice().sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
       const lead = sorted[0];
       sorted.forEach(o => reps.add(o)); // each story appears once; the rest sit behind Full coverage
       const outlets = (c.outlets || []).filter(Boolean);
       topClusters.set(String(lead.id), { items: sorted, headline: lead.title || lead.headline || "" });
-      body.push({ d: lead, role: "normal", top: true, ci: i, num: i + 1, last: i === picked.length - 1,
+      body.push({ d: lead, role: "normal", top: true, ci: i, num: from + i + 1, lead: topPage === 0 && i === 0 && topStyle() === "picture",
+        last: !paged && i === picked.length - 1,
         others: Math.max(0, outlets.length - 1),
         cov: { n: outlets.length, of: Math.max(srcCount, outlets.length) } });
     });
-    const head = { newCount: shown.filter(dispatchIsNew).length, srcCount, lens: lensName() };
+    const head = { newCount: shown.filter(dispatchIsNew).length, srcCount, lens: lensName(), page: topPage, from: from + 1, to: from + picked.length,
+      nothingNew: topNothingNew && topPage === 0, hasMore: total > size, size };
     if (!body.length) return { entries: [{ role: "group", stepper: true, head, none: true }], reps };
-    return { entries: [{ role: "group", stepper: true, head }].concat(body), reps };
+    const entries = [{ role: "group", stepper: true, head }].concat(body);
+    if (paged) entries.push({ role: "group", tsFoot: { page: topPage, from: from + 1, to: from + picked.length, total, hasNext: from + size < total, size } });
+    return { entries, reps };
   }
   function topHeadHtml(e) {
     const h = e.head || { newCount: 0, srcCount: 0, lens: "" };
     const newBtn = h.newCount > 0 ? `<button type="button" class="top-new" id="topNewJump"><span class="top-new-dot" aria-hidden="true"></span>${h.newCount} new</button>` : "";
     const who = h.lens ? `its ${h.srcCount} source${h.srcCount === 1 ? "" : "s"}` : `your ${h.srcCount} source${h.srcCount === 1 ? "" : "s"}`;
     const count = `<button type="button" class="caption-link" id="srcCountBtn">${who}</button>`;
-    const rule = `${h.lens ? escapeHtml(h.lens) + " \u00b7 ranked" : "Ranked"} by how many of ${count} cover each \u00b7 Updated ${updatedAgo()} \u00b7 <button type="button" class="caption-link" data-topdelta="-10">Turn off</button>`;
+    const rule = `${h.lens ? escapeHtml(h.lens) + " \u00b7 most" : "Most"} covered by ${count}${h.page > 0 ? ` \u00b7 ${h.from} to ${h.to}` : ""} \u00b7 <button type="button" class="caption-link" data-topdelta="-10">Turn off</button>`;
+    const note = h.nothingNew ? `<div class="ts-note">Nothing new in Top Stories${h.hasMore ? ` \u00b7 <button type="button" class="caption-link" id="tsShowNext">Show the next ${h.size} \u203a</button>` : ""}</div>` : "";
     const none = e.none ? `<div class="ts-none">None of these sources cover the same story yet. Newest first below.</div>` : "";
-    return `<div class="rel-group plain top-head ts-head"><div class="ts-band"><span class="ts-band-title">TOP STORIES</span>${newBtn}</div><div class="ts-rule">${rule}</div>${none}</div>`;
+    return `<div class="rel-group plain top-head ts-head"><div class="ts-band"><span class="ts-band-title">TOP STORIES</span>${newBtn}</div><div class="ts-rule">${rule}</div>${note}${none}</div>`;
   }
   function coverageHeadHtml(c) {
     const back = `<button type="button" class="cov-back" id="covBack">\u2039 Top Stories</button>`;
@@ -2991,7 +3027,7 @@
     const lens = lensName();
     const el = openOpmlSheet(`
       <div class="spray-picker-head"><span><strong>${escapeHtml(lens || "Your sources")}</strong></span><button class="spray-picker-close" id="tuneClose" aria-label="Close">\u00d7</button></div>
-      <p class="spray-picker-sub">${rows.length} source${rows.length === 1 ? "" : "s"} with stories loaded here, latest post first.${lens ? "" : packsIncludedLine()}</p>
+      <p class="spray-picker-sub">${rows.length} source${rows.length === 1 ? "" : "s"} with stories loaded here, latest post first. Updated ${updatedAgo()}.${lens ? "" : packsIncludedLine()}</p>
       <ul class="src-list">${rows.map(([o, t]) => `<li><span>${escapeHtml(o)}</span><span class="src-time">${t ? relTime(new Date(t).toISOString()) : ""}</span></li>`).join("")}</ul>`);
     el.querySelector("#tuneClose").addEventListener("click", closeTuneSheet);
     el.addEventListener("click", (ev) => { if (ev.target === el) closeTuneSheet(); });
@@ -3017,13 +3053,15 @@
     target.scrollIntoView({ block: "center", behavior: "smooth" });
   }
   document.addEventListener("click", (ev) => {
-    const t = ev.target.closest && ev.target.closest("#srcCountBtn, #topNewJump, .mc-fullcov, #covBack, #covShowAll");
+    const t = ev.target.closest && ev.target.closest("#srcCountBtn, #topNewJump, .mc-fullcov, #covBack, #covShowAll, #tsNext, #tsShowNext, #tsPrev");
     if (!t) return;
     ev.stopPropagation();
     if (t.id === "srcCountBtn") openSourcesSheet();
     else if (t.id === "topNewJump") jumpToFirstNew();
     else if (t.id === "covBack") closeFullCoverage();
     else if (t.id === "covShowAll") toggleActiveSpray("all");
+    else if (t.id === "tsNext" || t.id === "tsShowNext") { topPage += 1; topNothingNew = false; renderReadBody(lastAllShown, lastTrending); }
+    else if (t.id === "tsPrev") { topPage = Math.max(0, topPage - 1); renderReadBody(lastAllShown, lastTrending); }
     else openFullCoverage(t.dataset.sid);
   });
   // Stories-row filter: tapping a Top source tile shows only that source in the
@@ -3080,6 +3118,13 @@
   }
   function relGroupHtml(e) {
     if (e.coverage) return coverageHeadHtml(e.coverage);
+    if (e.tsFoot) {
+      const f = e.tsFoot;
+      const back = f.page > 0 ? `<button type="button" class="caption-link" id="tsPrev">\u2039 Back to ${(f.page - 1) * f.size + 1} to ${f.page * f.size}</button>` : "";
+      const next = f.hasNext ? `<button type="button" class="caption-link" id="tsNext">Next ${f.size} \u203a</button>` : "";
+      const end = !f.hasNext && f.page > 0 ? `<div class="ts-foot-end">That\u2019s every story covered by more than one of your sources.</div>` : "";
+      return `<div class="rel-group plain ts-foot"><div class="ts-foot-row">${back}<span class="ts-foot-count">${f.from} to ${f.to} of ${f.total} stories</span>${next}</div>${end}</div>`;
+    }
     if (e.divider) return `<div class="ts-divider">EVERYTHING ELSE \u00b7 NEWEST FIRST</div>`;
     if (e.stepper) return topHeadHtml(e);
     if (e.moreTopics) return `<div class="rel-group plain top-more">${e.canMore ? `<button type="button" class="caption-link top-more-btn" data-topdelta="3">Show more topics</button>` : ""}${topN > 3 ? `${e.canMore ? " \u00b7 " : ""}<button type="button" class="caption-link top-more-btn" data-topdelta="-3">Show fewer</button>` : ""}</div>`;
@@ -3158,6 +3203,7 @@
 
   async function renderRead() {
     const main = document.getElementById("main");
+    topPage = 0; topNothingNew = false;
     renderSprayToggle();
     if (getReadDisplay() === "columns") {
       renderReadColumns();
@@ -3849,7 +3895,7 @@
       if (e.role === "group") return relGroupHtml(e);
       const d = e.d;
       const isTop = !!e.top;
-      const isHero = e.sub ? false : (isTop ? (e.ci === 0 && !!d.link) : (scroll ? !!d.link : (!heroDispatch && !!d.link)));
+      const isHero = e.sub ? false : (isTop ? (e.lead && !!d.link) : (scroll ? !!d.link : (!heroDispatch && !!d.link)));
       if (isHero) { if (!heroDispatch && !isTop) heroDispatch = d; heroList.push(d); }
       const id = escapeHtml(String(d.id));
       const title = escapeHtml(d.title || d.headline || "");
@@ -3857,14 +3903,14 @@
       const excerpt = (d.excerpt || "").trim().slice(0, 600);
       const support = tipSubscribeInfo(d);
       const rowHtml = `
-        <div class="mc-row${mobileClassicSeen.has(String(d.id)) ? " seen" : ""}${isTop ? " mc-top ts-s" + e.num + (e.ci === 0 ? " ts-lead" : "") + (e.last ? " ts-last" : "") : ""}${e.sub ? " mc-sub" : ""}" data-id="${id}">
-          ${isTop && e.ci !== 0 ? `<span class="ts-num" aria-hidden="true">${e.num}</span>` : ""}
+        <div class="mc-row${mobileClassicSeen.has(String(d.id)) ? " seen" : ""}${isTop ? " mc-top ts-s" + e.num + (e.lead ? " ts-lead" : "") + (e.last ? " ts-last" : "") : ""}${e.sub ? " mc-sub" : ""}" data-id="${id}">
+          ${isTop && !e.lead ? `<span class="ts-num" aria-hidden="true">${e.num}</span>` : ""}
           <button type="button" class="mc-head" aria-expanded="false">
-            <span class="mc-meta"><span class="mc-source">${isTop && e.ci === 0 ? e.num + " \u00b7 " : ""}${outlet}${isTop && e.others > 0 ? `, +${e.others}` : ""}</span><span class="mc-time">${relTime(d.date)}</span></span>
+            <span class="mc-meta"><span class="mc-source">${isTop && e.lead ? e.num + " \u00b7 " : ""}${outlet}${isTop && e.others > 0 ? `, +${e.others}` : ""}</span><span class="mc-time">${relTime(d.date)}</span></span>
             <span class="mc-title">${newDotHtml(d)}${title}</span>
           </button>
           ${tuneButton(d, "mc-more")}
-          ${isTop && e.cov ? `<div class="ts-cov"><div class="ts-bar" role="img" aria-label="${e.cov.n} of ${e.cov.of} sources"><i style="width:${Math.min(100, Math.max(4, Math.round(100 * e.cov.n / e.cov.of)))}%"></i></div><div class="ts-cov-row"><span class="ts-cov-label">${e.cov.n} of ${e.cov.of} sources</span><button type="button" class="mc-fullcov" data-sid="${id}">Full coverage \u203a</button></div></div>` : ""}
+          ${isTop ? `<div class="ts-cov"><button type="button" class="mc-fullcov" data-sid="${id}">Full coverage \u203a</button></div>` : ""}
           ${isHero ? `<img class="mc-hero" id="hero-${id}" alt="" onload="if(this.naturalWidth<120){n38DropPicture(this)}else{this.classList.add('loaded')}" onerror="n38DropPicture(this)">` : ""}
           <div class="mc-body" hidden>
             ${d.link ? `<a class="mc-img-link" href="${escapeHtml(d.link)}" target="_blank" rel="noopener"><img class="mc-img" id="thumb-${id}" alt="" ${d.image_url ? `data-src="${escapeHtml(d.image_url)}"` : ""} onload="this.classList.add('loaded')" onerror="this.remove()"></a>` : ""}
@@ -8452,10 +8498,44 @@
     if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App) {
       try { window.Capacitor.Plugins.App.addListener("appStateChange", (st) => { if (st && st.isActive) backToApp(); }); } catch (_) {}
     }
+    // Pull down at the top of the page to refresh (phones). Shows a small hint, then
+    // runs the same refresh as the button.
+    (function initPullToRefresh() {
+      let startY = 0, dist = 0, active = false, hint = null, busy = false;
+      const showHint = (d) => {
+        if (!hint) { hint = document.createElement("div"); hint.className = "ptr-hint"; document.body.appendChild(hint); }
+        hint.textContent = d >= 70 ? "Release to refresh" : "Pull to refresh";
+        hint.style.opacity = String(Math.min(1, d / 50));
+        hint.classList.toggle("ready", d >= 70);
+      };
+      const hideHint = () => { if (hint) { hint.remove(); hint = null; } };
+      document.addEventListener("touchstart", (e) => {
+        active = false; dist = 0;
+        if (busy || e.touches.length !== 1 || (window.scrollY || 0) > 0) return;
+        if (getLayoutMode() === "desktop" || document.querySelector(".spray-picker-overlay, .tune-overlay, .onboarding")) return;
+        startY = e.touches[0].clientY; active = true;
+      }, { passive: true });
+      document.addEventListener("touchmove", (e) => {
+        if (!active) return;
+        const dy = e.touches[0].clientY - startY;
+        if (dy <= 8) { dist = 0; hideHint(); return; }
+        dist = Math.min(dy, 140); showHint(dist);
+      }, { passive: true });
+      const end = async () => {
+        const go = active && dist >= 70;
+        active = false; dist = 0; hideHint();
+        if (!go || busy) return;
+        busy = true;
+        try { const b = document.getElementById("refreshBtn"); if (b) b.click(); } finally { setTimeout(() => { busy = false; }, 1500); }
+      };
+      document.addEventListener("touchend", end, { passive: true });
+      document.addEventListener("touchcancel", () => { active = false; dist = 0; hideHint(); }, { passive: true });
+    })();
     const refreshBtn = document.getElementById("refreshBtn");
     if (refreshBtn) {
       refreshBtn.addEventListener("click", async () => {
         refreshBtn.classList.add("spinning");
+        topWatch = { before: currentTopKey };
         forceFresh = true;
         try {
           await renderActiveTab();
