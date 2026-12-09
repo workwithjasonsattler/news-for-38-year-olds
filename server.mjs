@@ -374,6 +374,14 @@ async function initSchema() {
       sort_order INTEGER DEFAULT 0
     )`,
     `CREATE INDEX IF NOT EXISTS idx_feed_mix_listed_mix ON feed_mix_listed (mix_id)`,
+    `CREATE TABLE IF NOT EXISTS outlet_logos (
+      outlet TEXT PRIMARY KEY,
+      png BLOB,
+      source_url TEXT,
+      fetched_at TEXT,
+      last_try_at TEXT,
+      fail_count INTEGER DEFAULT 0
+    )`,
     `CREATE TABLE IF NOT EXISTS feed_health (
       feed_id INTEGER PRIMARY KEY,
       last_status INTEGER,
@@ -4139,7 +4147,8 @@ app.delete("/api/mixes/:slug", async (req, res) => {
 // GET /api/mixes/:slug or Express would treat "official" as a :slug value.
 app.get("/api/mixes/official", async (req, res) => {
   const rows = await dbAll(
-    `SELECT slug, name, location_label, auto_sync, clone_count
+    `SELECT slug, name, location_label, auto_sync, clone_count,
+            (SELECT COUNT(*) FROM feed_mix_sources s WHERE s.mix_id = feed_mixes.id) AS source_count
      FROM feed_mixes WHERE is_official = 1
      ORDER BY auto_sync DESC, (official_order IS NULL) ASC, official_order ASC, created_at ASC`
   );
@@ -8538,10 +8547,206 @@ async function fillMissingImages() {
   } catch { return 0; }
 }
 
+// ---------------------------------------------------------------
+// Outlet logos. A story's own picture always comes first. When a post has
+// none, the reader sees the outlet's logo (then initials if no logo is on
+// file yet). Logos are COLLECTED OVER TIME: each import run looks up a few
+// outlets that have none (outlets with stories in the last 48h first), keeps a
+// 128px PNG in the database, and never retries a failure for a week (doubling
+// after each miss). Nothing is hot-linked, so readers never contact the
+// outlet's site for a logo. An admin can set one by hand and it sticks.
+// ---------------------------------------------------------------
+const LOGO_FILL_MAX = Math.max(0, parseInt(process.env.LOGO_FILL_MAX || "6", 10) || 0);
+const LOGO_MAX_BYTES = 2 * 1024 * 1024;
+const LOGO_MIN_PX = 64;
+const logoMemCache = new Map(); // outlet -> { ts, buf }
+let logoListCache = null;       // { ts, map }
+
+function logoCandidatesFromHtml(html, base) {
+  const out = [];
+  const tags = String(html || "").match(/<link\b[^>]*>/gi) || [];
+  for (const tag of tags) {
+    const rel = (tag.match(/\brel\s*=\s*["']([^"']+)["']/i) || [])[1] || "";
+    if (!/icon/i.test(rel)) continue;
+    const href = (tag.match(/\bhref\s*=\s*["']([^"']+)["']/i) || [])[1];
+    if (!href) continue;
+    const sizes = (tag.match(/\bsizes\s*=\s*["'](\d+)x\d+/i) || [])[1];
+    let u; try { u = new URL(href, base).toString(); } catch { continue; }
+    if (!/^https?:/i.test(u) || /\.ico(\?|$)/i.test(u)) continue;
+    const apple = /apple-touch-icon/i.test(rel);
+    out.push({ url: u, score: (apple ? 1000 : 0) + (parseInt(sizes || "0", 10) || 0) });
+  }
+  out.sort((a, b) => b.score - a.score);
+  try { out.push({ url: new URL("/apple-touch-icon.png", base).toString(), score: -1 }); } catch {}
+  return out.map((o) => o.url);
+}
+
+function logoFromFeedXml(xml) {
+  const m = String(xml || "").match(/<image\b[^>]*>[\s\S]*?<url>\s*(?:<!\[CDATA\[)?\s*([^<\s\]]+)/i)
+    || String(xml || "").match(/<itunes:image\b[^>]*\bhref\s*=\s*["']([^"']+)["']/i);
+  return m ? m[1] : null;
+}
+
+async function logoToPng(url) {
+  const r = await fetchWithSSRFGuard(url, { timeoutMs: 8000 });
+  if (!r.ok) return null;
+  const len = parseInt(r.headers.get("content-length") || "0", 10);
+  if (len && len > LOGO_MAX_BYTES) return null;
+  const raw = Buffer.from(await r.arrayBuffer());
+  if (!raw.length || raw.length > LOGO_MAX_BYTES) return null;
+  const meta = await sharp(raw, { failOn: "none" }).metadata();
+  if (!meta.width || !meta.height || Math.min(meta.width, meta.height) < LOGO_MIN_PX) return null;
+  return sharp(raw, { failOn: "none" })
+    .resize(128, 128, { fit: "contain", background: { r: 255, g: 255, b: 255, alpha: 1 } })
+    .flatten({ background: "#ffffff" })
+    .png({ compressionLevel: 9 })
+    .toBuffer();
+}
+
+async function findOutletLogo(feed) {
+  const host = doctorHost(feed.feed_url || "");
+  const shared = !host || DOCTOR_SHARED_HOSTS.has(host);
+  const tried = new Set();
+  const attempt = async (u) => {
+    if (!u || tried.has(u)) return null;
+    tried.add(u);
+    try { const png = await logoToPng(u); return png ? { png, url: u } : null; } catch { return null; }
+  };
+  if (!shared) {
+    try {
+      const home = `https://${host}/`;
+      const page = await fetchWithSSRFGuard(home, { timeoutMs: 8000 });
+      if (page.ok) {
+        const html = (await page.text()).slice(0, 150000);
+        for (const u of logoCandidatesFromHtml(html, page.url || home).slice(0, 4)) {
+          const hit = await attempt(u);
+          if (hit) return hit;
+        }
+      }
+    } catch { /* fall through to the feed's own image */ }
+  }
+  if (feed.feed_url) {
+    try {
+      const fr = await fetchWithSSRFGuard(feed.feed_url, { timeoutMs: 8000, userAgent: DOCTOR_FEED_UA });
+      if (fr.ok) {
+        const xml = (await fr.text()).slice(0, 400000);
+        const u = logoFromFeedXml(xml);
+        if (u) { const hit = await attempt(new URL(u, feed.feed_url).toString()); if (hit) return hit; }
+      }
+    } catch { /* give up for now */ }
+  }
+  return null;
+}
+
+async function fillMissingLogos() {
+  if (LOGO_FILL_MAX <= 0) return 0;
+  try {
+    const nowMs = Date.now();
+    const recent = new Date(nowMs - 48 * 3600 * 1000).toISOString();
+    const rows = await dbAll(
+      `SELECT f.outlet AS outlet, MIN(f.feed_url) AS feed_url,
+              (SELECT COUNT(*) FROM dispatches d WHERE d.outlet = f.outlet AND d.date >= ?) AS recent_n,
+              l.last_try_at AS last_try_at, COALESCE(l.fail_count, 0) AS fail_count
+       FROM feeds f LEFT JOIN outlet_logos l ON l.outlet = f.outlet
+       WHERE f.submission_status = 'approved' AND f.feed_url IS NOT NULL AND f.feed_url != ''
+         AND (l.outlet IS NULL OR l.png IS NULL)
+       GROUP BY f.outlet
+       ORDER BY recent_n DESC, f.outlet ASC
+       LIMIT 60`,
+      [recent]
+    );
+    const due = rows.filter((r) => {
+      if (!r.last_try_at) return true;
+      const waitDays = 7 * Math.pow(2, Math.min(3, Math.max(0, Number(r.fail_count) - 1)));
+      return nowMs - Date.parse(r.last_try_at) > waitDays * 86400000;
+    }).slice(0, LOGO_FILL_MAX);
+    let added = 0;
+    for (const r of due) {
+      const hit = await findOutletLogo(r);
+      const stamp = new Date().toISOString();
+      if (hit) {
+        await dbRun(
+          `INSERT INTO outlet_logos (outlet, png, source_url, fetched_at, last_try_at, fail_count) VALUES (?,?,?,?,?,0)
+           ON CONFLICT(outlet) DO UPDATE SET png = excluded.png, source_url = excluded.source_url, fetched_at = excluded.fetched_at, last_try_at = excluded.last_try_at, fail_count = 0`,
+          [r.outlet, hit.png, hit.url, stamp, stamp]
+        );
+        added++;
+      } else {
+        await dbRun(
+          `INSERT INTO outlet_logos (outlet, png, last_try_at, fail_count) VALUES (?,NULL,?,1)
+           ON CONFLICT(outlet) DO UPDATE SET last_try_at = excluded.last_try_at, fail_count = outlet_logos.fail_count + 1`,
+          [r.outlet, stamp]
+        );
+      }
+    }
+    if (added) logoListCache = null;
+    return added;
+  } catch { return 0; }
+}
+
+// Which outlets have a logo on file. Small, cached; the client uses it to
+// decide between a logo and initials without 404 noise.
+app.get("/api/outlet-logos", async (req, res) => {
+  try {
+    if (!logoListCache || Date.now() - logoListCache.ts > 5 * 60 * 1000) {
+      const rows = await dbAll(`SELECT outlet, fetched_at FROM outlet_logos WHERE png IS NOT NULL`);
+      const map = {};
+      for (const r of rows) map[r.outlet] = Date.parse(r.fetched_at) || 1;
+      logoListCache = { ts: Date.now(), map };
+    }
+    res.set("Cache-Control", "public, max-age=300");
+    res.json({ logos: logoListCache.map });
+  } catch { res.json({ logos: {} }); }
+});
+
+app.get("/api/logo", async (req, res) => {
+  const outlet = String(req.query.o || "").slice(0, 200);
+  if (!outlet) return res.status(404).end();
+  try {
+    let hit = logoMemCache.get(outlet);
+    if (!hit || Date.now() - hit.ts > 3600 * 1000) {
+      const row = await dbGet(`SELECT png FROM outlet_logos WHERE outlet = ? AND png IS NOT NULL`, [outlet]);
+      if (!row || !row.png) return res.status(404).end();
+      if (logoMemCache.size > 400) logoMemCache.clear();
+      hit = { ts: Date.now(), buf: Buffer.from(row.png) };
+      logoMemCache.set(outlet, hit);
+    }
+    res.set("Content-Type", "image/png");
+    res.set("Cache-Control", "public, max-age=604800");
+    res.send(hit.buf);
+  } catch { res.status(404).end(); }
+});
+
+// Admin: set an outlet's logo from an image address, or clear it (url empty).
+app.post("/api/admin/outlet-logo", requireAdmin, async (req, res) => {
+  const outlet = String(req.body?.outlet || "").trim().slice(0, 200);
+  const url = String(req.body?.url || "").trim();
+  if (!outlet) return res.status(400).json({ error: "outlet is required" });
+  if (!url) {
+    await dbRun(`DELETE FROM outlet_logos WHERE outlet = ?`, [outlet]);
+    logoMemCache.delete(outlet); logoListCache = null;
+    return res.json({ ok: true, cleared: true });
+  }
+  if (!/^https?:\/\//i.test(url)) return res.status(400).json({ error: "Use an http(s) image address." });
+  try {
+    const png = await logoToPng(url);
+    if (!png) return res.status(422).json({ error: `That image is missing, unreadable, or under ${LOGO_MIN_PX}px.` });
+    const stamp = new Date().toISOString();
+    await dbRun(
+      `INSERT INTO outlet_logos (outlet, png, source_url, fetched_at, last_try_at, fail_count) VALUES (?,?,?,?,?,0)
+       ON CONFLICT(outlet) DO UPDATE SET png = excluded.png, source_url = excluded.source_url, fetched_at = excluded.fetched_at, last_try_at = excluded.last_try_at, fail_count = 0`,
+      [outlet, png, url, stamp, stamp]
+    );
+    logoMemCache.delete(outlet); logoListCache = null;
+    res.json({ ok: true });
+  } catch (e) { res.status(422).json({ error: "Couldn't fetch that image." }); }
+});
+
 app.post("/api/import-feeds", requireAdmin, async (req, res) => {
   const result = await importAllFeeds();
   res.json(result);
   fillMissingImages().then((n) => { if (n) console.log(`Image fill: added ${n} picture(s).`); });
+  fillMissingLogos().then((n) => { if (n) console.log(`Logo fill: added ${n} logo(s).`); });
 });
 
 // ---------- scheduled auto-import ----------
@@ -8551,6 +8756,7 @@ if (AUTO_IMPORT_MINUTES > 0) {
     const result = await importAllFeeds();
     console.log(`Auto-import: added ${result.added} dispatch(es).` + (result.errors.length ? ` Errors: ${result.errors.join("; ")}` : ""));
     fillMissingImages().then((n) => { if (n) console.log(`Image fill: added ${n} picture(s).`); });
+    fillMissingLogos().then((n) => { if (n) console.log(`Logo fill: added ${n} logo(s).`); });
   }, AUTO_IMPORT_MINUTES * 60 * 1000);
 }
 

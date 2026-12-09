@@ -381,7 +381,7 @@
       <div class="spray-picker-head"><span><strong>Display</strong></span><button class="spray-picker-close" id="tuneClose" aria-label="Close">\u00d7</button></div>
       <div class="disp-row"><div class="disp-label">Row view<span>For the feed below Top Stories</span></div>${seg(styles, mode, "ls")}</div>
       <div class="disp-row disp-inline"><div class="disp-label">Top Stories<span>The 3 topics most of your sources cover</span></div><button type="button" class="disp-switch${topN > 0 ? " on" : ""}" id="dispTop" role="switch" aria-checked="${topN > 0}">${topN > 0 ? "On" : "Off"}</button></div>
-      <div class="disp-row"><div class="disp-label">Top Stories look<span>Compact takes the least room</span></div>${seg([["compact", "Compact"], ["picture", "With picture"]], topStyle(), "tss")}</div>
+      <div class="disp-row"><div class="disp-label">Top Stories look<span>Pictures use the post\u2019s own image, then the outlet\u2019s logo</span></div>${seg([["picture", "With pictures"], ["compact", "Compact"]], topStyle(), "tss")}</div>
       <div class="disp-row"><div class="disp-label">Stories shown<span>At a time, then Next</span></div>${seg([["3", "3"], ["5", "5"]], String(topSize()), "tsn")}</div>
       <div class="disp-row disp-inline"><div class="disp-label">Images<span>Show pictures on stories</span></div><button type="button" class="disp-switch${imgsOff ? "" : " on"}" id="dispImgs" role="switch" aria-checked="${!imgsOff}">${imgsOff ? "Off" : "On"}</button></div>
       <div class="disp-row"><div class="disp-label">Sort<span>${relevanceActive() ? "Stories your sources agree on come first, then newest first." : "Newest first. Nothing reorders your news except you."}</span></div>${relOk ? seg([["time", "Time"], ["rel", "Relevance"]], relevanceActive() ? "rel" : "time", "sort") : ""}</div>
@@ -1457,7 +1457,12 @@
   async function loadSprayBar(force) {
     if (sprayBarData && !force) return sprayBarData;
     if (!currentUser) {
-      sprayBarData = { news: { slug: OFFICIAL_NEWS_SLUG, name: "SOURCE! News" }, sprays: [] };
+      // Packs picked on the first screen stay on this device until sign-in, and
+      // show as tabs meanwhile (applyPendingOnboarding merges them into the account).
+      const held = readPendingOnboarding();
+      const sprays = ((held && held.packs) || []).filter(sl => sl && sl !== OFFICIAL_NEWS_SLUG)
+        .map(sl => ({ slug: sl, name: (held.names && held.names[sl]) || sl }));
+      sprayBarData = { news: { slug: OFFICIAL_NEWS_SLUG, name: "SOURCE! News" }, sprays };
       return sprayBarData;
     }
     try {
@@ -2903,7 +2908,7 @@
   function top5Active() { return topN > 0 && relevanceAvailable(); }
   let topClusters = new Map(); // lead story id -> its group (items newest first), for Full coverage
   const TS_STYLE_KEY = "source_ts_style", TS_SIZE_KEY = "source_ts_size";
-  function topStyle() { try { return localStorage.getItem(TS_STYLE_KEY) === "picture" ? "picture" : "compact"; } catch (_) { return "compact"; } }
+  function topStyle() { try { return localStorage.getItem(TS_STYLE_KEY) === "compact" ? "compact" : "picture"; } catch (_) { return "picture"; } }
   function topSize() { try { return localStorage.getItem(TS_SIZE_KEY) === "5" ? 5 : 3; } catch (_) { return 3; } }
   let topPage = 0;            // 0 = stories 1 to 3, 1 = 4 to 6 ...
   let topWatch = null;        // set by Refresh: remember the top three so we can say if nothing new came in
@@ -2980,7 +2985,7 @@
       sorted.forEach(o => reps.add(o)); // each story appears once; the rest sit behind Full coverage
       const outlets = (c.outlets || []).filter(Boolean);
       topClusters.set(String(lead.id), { items: sorted, headline: lead.title || lead.headline || "" });
-      body.push({ d: lead, role: "normal", top: true, ci: i, num: from + i + 1, lead: topPage === 0 && i === 0 && topStyle() === "picture",
+      body.push({ d: lead, role: "normal", top: true, ci: i, num: from + i + 1, lead: topPage === 0 && i === 0 && topStyle() === "picture", pic: topStyle() === "picture",
         last: !paged && i === picked.length - 1,
         others: Math.max(0, outlets.length - 1),
         cov: { n: outlets.length, of: Math.max(srcCount, outlets.length) } });
@@ -3878,6 +3883,65 @@
   // it. Rows you've opened dim like read items. Order is untouched:
   // newest first, same as every other view.
   // ---------------------------------------------------------------
+  // ---------------------------------------------------------------
+  // Top Stories pictures. A story shows its own post image when the feed has
+  // one. When it does not, the reader sees the outlet's logo (collected on the
+  // server over time), and initials until a logo is on file. Never a blank box.
+  // ---------------------------------------------------------------
+  let outletLogos = null, outletLogosP = null;
+  function ensureOutletLogos() {
+    if (outletLogos) return Promise.resolve(outletLogos);
+    if (!outletLogosP) outletLogosP = api("/api/outlet-logos").then(r => { outletLogos = (r && r.logos) || {}; return outletLogos; }).catch(() => { outletLogos = {}; return outletLogos; });
+    return outletLogosP;
+  }
+  function outletLogoUrl(o) {
+    const v = outletLogos && outletLogos[o];
+    return v ? `/api/logo?o=${encodeURIComponent(o)}&v=${v}` : "";
+  }
+  function tsFallbackInner(outlet) {
+    const u = outletLogoUrl(outlet);
+    return u
+      ? `<img class="ts-fb-logo" alt="" src="${escapeHtml(u)}" onerror="tsLogoFail(this)">`
+      : `<span class="ts-fb-init">${escapeHtml(storyInitials(outlet))}</span>`;
+  }
+  window.tsLogoFail = function (img) {
+    const fb = img.closest(".ts-fb");
+    if (fb) fb.innerHTML = `<span class="ts-fb-init">${escapeHtml(storyInitials(fb.dataset.outlet || ""))}</span>`;
+  };
+  window.tsPicLoad = function (img) {
+    if (img.naturalWidth < 120) { img.remove(); return; } // a tracking pixel or tiny icon is not a picture
+    img.classList.add("loaded");
+  };
+  function tsPicHtml(d, kind) {
+    const outlet = String(d.outlet || d.source || "");
+    const o = escapeHtml(outlet);
+    const idAttr = escapeHtml(String(d.id));
+    const img = `<img class="ts-pic-img" alt="" data-id="${idAttr}" ${d.image_url ? `src="${escapeHtml(d.image_url)}"` : ""} onload="tsPicLoad(this)" onerror="this.remove()">`;
+    const inner = `<span class="ts-fb" data-outlet="${o}">${tsFallbackInner(outlet)}</span>${img}${kind === "lead" ? `<span class="ts-pic-badge">${o}</span>` : ""}`;
+    const label = `Story picture from ${o}`;
+    return d.link
+      ? `<a class="ts-pic ts-pic-${kind}" href="${escapeHtml(d.link)}" target="_blank" rel="noopener" aria-label="${label}">${inner}</a>`
+      : `<div class="ts-pic ts-pic-${kind}" role="img" aria-label="${label}">${inner}</div>`;
+  }
+  // After a render: ask for the article's own preview image where the feed sent
+  // none, and swap logos in once the logo list has loaded.
+  function loadTopPictures(root) {
+    ensureOutletLogos().then(() => {
+      root.querySelectorAll(".ts-fb[data-outlet]").forEach(el => {
+        if (el.querySelector(".ts-fb-logo")) return;
+        if (outletLogoUrl(el.dataset.outlet)) el.innerHTML = tsFallbackInner(el.dataset.outlet);
+      });
+    });
+    const need = [...root.querySelectorAll(".ts-pic-img:not([src])")].map(i => i.dataset.id).filter(id => /^\d+$/.test(id));
+    if (!need.length) return;
+    api(`/api/dispatches/thumbnails?ids=${encodeURIComponent(need.join(","))}`).then(map => {
+      need.forEach(id => {
+        const im = root.querySelector(`.ts-pic-img[data-id="${id}"]:not([src])`);
+        if (im && map && map[id]) im.src = map[id];
+      });
+    }).catch(() => { /* logos and initials already cover it */ });
+  }
+
   const mobileClassicSeen = new Set();
   function renderMobileClassic(shown, trendingLinks, opts) {
     // opts.scroll: the Scroll view. Same rows as Classic, but every story with a
@@ -3895,7 +3959,8 @@
       if (e.role === "group") return relGroupHtml(e);
       const d = e.d;
       const isTop = !!e.top;
-      const isHero = e.sub ? false : (isTop ? (e.lead && !!d.link) : (scroll ? !!d.link : (!heroDispatch && !!d.link)));
+      const pm = isTop && !!e.pic;
+      const isHero = e.sub ? false : (isTop ? (e.lead && !!d.link && !pm) : (scroll ? !!d.link : (!heroDispatch && !!d.link)));
       if (isHero) { if (!heroDispatch && !isTop) heroDispatch = d; heroList.push(d); }
       const id = escapeHtml(String(d.id));
       const title = escapeHtml(d.title || d.headline || "");
@@ -3903,10 +3968,11 @@
       const excerpt = (d.excerpt || "").trim().slice(0, 600);
       const support = tipSubscribeInfo(d);
       const rowHtml = `
-        <div class="mc-row${mobileClassicSeen.has(String(d.id)) ? " seen" : ""}${isTop ? " mc-top ts-s" + e.num + (e.lead ? " ts-lead" : "") + (e.last ? " ts-last" : "") : ""}${e.sub ? " mc-sub" : ""}" data-id="${id}">
-          ${isTop && !e.lead ? `<span class="ts-num" aria-hidden="true">${e.num}</span>` : ""}
+        <div class="mc-row${mobileClassicSeen.has(String(d.id)) ? " seen" : ""}${isTop ? " mc-top ts-s" + e.num + (e.lead && !pm ? " ts-lead" : "") + (pm ? " ts-pm" + (e.lead ? " ts-pm-lead" : "") : "") + (e.last ? " ts-last" : "") : ""}${e.sub ? " mc-sub" : ""}" data-id="${id}">
+          ${pm ? tsPicHtml(d, e.lead ? "lead" : "thumb") : ""}
+          ${isTop && (!e.lead || pm) ? `<span class="ts-num" aria-hidden="true">${e.num}</span>` : ""}
           <button type="button" class="mc-head" aria-expanded="false">
-            <span class="mc-meta"><span class="mc-source">${isTop && e.lead ? e.num + " \u00b7 " : ""}${outlet}${isTop && e.others > 0 ? `, +${e.others}` : ""}</span><span class="mc-time">${relTime(d.date)}</span></span>
+            <span class="mc-meta"><span class="mc-source">${isTop && e.lead && !pm ? e.num + " \u00b7 " : ""}${outlet}${isTop && e.others > 0 ? `, +${e.others}` : ""}</span><span class="mc-time">${relTime(d.date)}</span></span>
             <span class="mc-title">${newDotHtml(d)}${title}</span>
           </button>
           ${tuneButton(d, "mc-more")}
@@ -3976,6 +4042,7 @@
     main.querySelector(".mc-list")?.insertAdjacentHTML("beforeend", readFootnoteHtml());
     if (scroll || heroList.length) loadScrollHeroes(main, heroList);
     else loadHeroImage(heroDispatch);
+    if (main.querySelector(".ts-pic")) loadTopPictures(main);
   }
 
   // Scroll view: each row's picture is fetched only as the row nears the screen,
@@ -7419,29 +7486,59 @@
 
   const WHATS_THIS_COPY = "SOURCE! gives you the news you need, without the billionaires' algorithms. You control the news, not vice versa: it's newest first unless you change it, and every change is yours to see. Choose from handpicked RSS Packs of vetted sources. Or create your own and share it with anyone as its own RSS feed.";
 
-  function showOnboarding() {
+  // The first window: one screen, one pick. Packs become tabs on Read; Top
+  // Stories is on from the start and says so. Picks stay on the device until the
+  // reader signs in (ONBOARD_PENDING_KEY), and show as tabs in the meantime.
+  async function showOnboarding() {
     const el = document.createElement("div");
-    el.className = "onboarding";
+    el.className = "onboarding ob-scroll ob2";
     el.id = "onboarding";
-    el.innerHTML = `
-      <div class="ob-wordmark">SOURCE<span class="ob-bang">!</span></div>
-      <div class="ob-rule"></div>
-      <h1>Take Back Your Morning</h1>
-      <p class="ob-lede">This is the news app you check first.</p>
-      <div class="ob-label">Let’s get started</div>
-      <button class="ob-btn" id="obStart">Just dig in<span class="ob-btn-sub">Start reading, edit later</span></button>
-      <button class="ob-btn secondary" id="obCustom">Customize a bit<span class="ob-btn-sub">Build a feed just for you</span></button>
-      <button class="ob-btn secondary" id="obOwn">Set it up myself<span class="ob-btn-sub">Import feeds, add sites, browse Packs</span></button>
-      <a href="#" class="ob-whats-this" id="obWhatsThis">What's this?</a>
-    `;
+    el.innerHTML = `<div class="ob-wordmark">SOURCE<span class="ob-bang">!</span></div><div class="ob-rule"></div><p class="ob2-load">Loading\u2026</p>`;
     document.body.appendChild(el);
-    document.getElementById("obStart").addEventListener("click", () => dismissOnboarding("read"));
-    document.getElementById("obCustom").addEventListener("click", () => startCustomizeFlow());
-    document.getElementById("obOwn").addEventListener("click", () => dismissOnboarding("sources"));
-    document.getElementById("obWhatsThis").addEventListener("click", (e) => {
-      e.preventDefault();
-      toggleWhatsThis();
-    });
+    let packs = [];
+    try {
+      const official = await api("/api/mixes/official");
+      packs = (official || []).filter(m => m && m.slug).slice(0, 6);
+    } catch (e) { /* offer the plain start below */ }
+    const picked = new Set(packs.filter(m => m.auto_sync || m.slug === PUBLIC_MEDIA_SLUG).map(m => m.slug));
+    const sub = (m) => m.auto_sync ? "The best of the independent web" : (m.source_count ? `${m.source_count} sources` : (m.location_label || ""));
+    const draw = () => {
+      el.innerHTML = `
+        <div class="ob-wordmark">SOURCE<span class="ob-bang">!</span></div>
+        <div class="ob-rule"></div>
+        <div class="ob2-eyebrow">Take Back Your Morning</div>
+        <h1>Pick your sources.</h1>
+        <p class="ob2-lede">Each pick becomes a tab on Read. Change anything later.</p>
+        <div class="ob2-list">${packs.map(m => `<label class="ob2-pack${picked.has(m.slug) ? " on" : ""}"><input type="checkbox" data-pack="${escapeHtml(m.slug)}" ${picked.has(m.slug) ? "checked" : ""}><span class="ob2-pack-text">${escapeHtml(sprayDisplayName(m.slug, m.name))}<span class="ob2-pack-sub">${escapeHtml(sub(m))}</span></span></label>`).join("") || `<p class="ob2-lede">Packs aren\u2019t loading right now. You can start with the news and add them later.</p>`}</div>
+        <button class="ob-btn" id="obGo">Show my Top Stories</button>
+        <p class="ob2-note">Top Stories is on. It counts which stories your sources cover. <a href="#" id="obTsOff">Turn off</a></p>
+        <div class="ob2-links"><a href="#" id="obOwn">Set it up myself</a><a href="#" id="obWhatsThis" class="ob-whats-this">What's this?</a></div>`;
+      el.querySelectorAll("[data-pack]").forEach(inp => inp.addEventListener("change", () => {
+        const sl = inp.getAttribute("data-pack");
+        inp.checked ? picked.add(sl) : picked.delete(sl);
+        inp.closest(".ob2-pack").classList.toggle("on", inp.checked);
+      }));
+      let tsOff = false;
+      document.getElementById("obTsOff").addEventListener("click", (ev) => {
+        ev.preventDefault();
+        tsOff = !tsOff;
+        ev.target.textContent = tsOff ? "Turn on" : "Turn off";
+        el.querySelector(".ob2-note").firstChild.textContent = tsOff ? "Top Stories is off. You can turn it on from Read. " : "Top Stories is on. It counts which stories your sources cover. ";
+      });
+      document.getElementById("obGo").addEventListener("click", () => {
+        if (tsOff) { topN = 0; try { localStorage.setItem("source_topstories_n", "0"); } catch (_) {} }
+        const names = {};
+        packs.forEach(m => { names[m.slug] = sprayDisplayName(m.slug, m.name); });
+        localStorage.setItem(ONBOARD_PENDING_KEY, JSON.stringify({ packs: [...picked], names, supported: [], supportPublic: false }));
+        sprayBarData = null;
+        el.classList.remove("ob-scroll");
+        dismissOnboarding("read");
+        if (currentUser) applyPendingOnboarding();
+      });
+      document.getElementById("obOwn").addEventListener("click", (ev) => { ev.preventDefault(); dismissOnboarding("sources"); });
+      document.getElementById("obWhatsThis").addEventListener("click", (ev) => { ev.preventDefault(); toggleWhatsThis(); });
+    };
+    draw();
   }
 
   function toggleWhatsThis() {

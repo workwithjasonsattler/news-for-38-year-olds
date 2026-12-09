@@ -3673,3 +3673,42 @@ body { overscroll-behavior-y: none; }
 #main.read-mobile-classic .mc-row.mc-top.ts-lead .mc-more { top: 6px; right: 6px; z-index: 3; color: #fff; }
 #main.read-mobile-classic .mc-row.mc-top.ts-lead .ts-cov { grid-area: 2 / 1; background: #fff; color: var(--ink); padding: 0 12px; }
 #main.read-mobile-classic .mc-row.mc-top.ts-lead .mc-body { grid-area: 3 / 1; background: #fff; color: var(--ink); }
+
+/* ---- Top Stories pictures: post image first, then the outlet's logo, then initials ---- */
+.ts-pic { position: relative; display: block; overflow: hidden; background: #EAE6DA; text-decoration: none; color: var(--ink); }
+.ts-pic .ts-fb { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+.ts-fb-logo { width: 62%; height: 62%; max-width: 88px; max-height: 88px; object-fit: contain; background: #fff; border-radius: 10px; padding: 4px; box-sizing: border-box; border: 0.5px solid rgba(20, 22, 27, 0.25); }
+.ts-fb-init { font: 600 26px var(--display); letter-spacing: 0.01em; color: var(--ink); }
+.ts-pic-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 0.2s; }
+.ts-pic-img.loaded { opacity: 1; }
+.ts-pic-badge { position: absolute; left: 8px; bottom: 8px; max-width: calc(100% - 16px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: #F3F0E8; color: var(--ink); font: 600 11px var(--body); padding: 2px 8px; border-radius: 10px; z-index: 2; }
+#main.read-mobile-classic .mc-row.mc-top.ts-pm { min-height: 128px; }
+#main.read-mobile-classic .mc-row.mc-top.ts-pm .ts-pic-thumb { position: absolute; top: 8px; right: 12px; width: 72px; height: 72px; border-radius: 8px; border: 0.5px solid rgba(20, 22, 27, 0.35); }
+#main.read-mobile-classic .mc-row.mc-top.ts-pm .ts-pic-thumb .ts-fb-logo { width: 70%; height: 70%; padding: 2px; border-radius: 6px; }
+#main.read-mobile-classic .mc-row.mc-top.ts-pm .ts-pic-thumb .ts-fb-init { font-size: 24px; }
+#main.read-mobile-classic .mc-row.mc-top.ts-pm:not(.ts-pm-lead) .mc-head { padding-right: 92px; }
+#main.read-mobile-classic .mc-row.mc-top.ts-pm:not(.ts-pm-lead) .mc-more { top: auto; bottom: 0; right: 4px; }
+#main.read-mobile-classic .mc-row.mc-top.ts-pm-lead { padding-top: 0; }
+#main.read-mobile-classic .mc-row.mc-top.ts-pm-lead .ts-pic-lead { height: 150px; margin: 0 -12px 8px -40px; }
+#main.read-mobile-classic .mc-row.mc-top.ts-pm-lead .ts-num { top: 160px; }
+#main.read-mobile-classic .mc-row.mc-top.ts-pm-lead .mc-more { top: 154px; right: 2px; }
+#main.read-mobile-classic .mc-row.mc-top.ts-pm-lead .mc-title { font-size: 19px; }
+body.imgs-off .ts-pic { display: none !important; }
+body.imgs-off #main.read-mobile-classic .mc-row.mc-top.ts-pm .mc-head { padding-right: 40px; }
+body.imgs-off #main.read-mobile-classic .mc-row.mc-top.ts-pm-lead { padding-top: 8px; }
+
+/* ---- First window: pick your sources ---- */
+.onboarding.ob2 .ob2-eyebrow { font: 600 12px var(--body); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-muted); margin: 14px 0 6px; }
+.onboarding.ob2 h1 { font-size: 30px; line-height: 1.1; margin: 0 0 8px; }
+.onboarding.ob2 p.ob2-lede { font-size: 15px; line-height: 1.4; margin: 0 0 14px; color: #3D3F46; }
+.ob2-list { display: flex; flex-direction: column; gap: 8px; margin: 0 0 16px; }
+.ob2-pack { display: flex; align-items: center; gap: 12px; min-height: 56px; box-sizing: border-box; border: 1px solid rgba(20, 22, 27, 0.4); background: transparent; border-radius: 12px; padding: 8px 14px; font: 500 16px var(--body); cursor: pointer; }
+.ob2-pack.on { border: 2px solid var(--ink); background: #fff; padding: 7px 13px; }
+.ob2-pack input { width: 22px; height: 22px; accent-color: var(--ink); margin: 0; flex: none; }
+.ob2-pack-text { flex: 1; min-width: 0; }
+.ob2-pack-sub { display: block; font-size: 13px; color: var(--ink-muted); font-weight: 400; }
+.onboarding.ob2 .ob-btn { min-height: 48px; }
+.onboarding.ob2 p.ob2-note { font-size: 12px; line-height: 1.4; color: var(--ink-muted); text-align: center; margin: 10px 0 0; }
+.ob2-links { display: flex; justify-content: center; gap: 22px; margin-top: 14px; }
+.ob2-links a { font-size: 14px; color: var(--ink); min-height: 44px; display: inline-flex; align-items: center; }
+.onboarding.ob2 .ob-whats-this { position: static; margin: 0; padding: 0; }
