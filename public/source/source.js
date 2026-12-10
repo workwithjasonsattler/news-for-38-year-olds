@@ -880,7 +880,7 @@
   const TABS = [
     { key: "read", label: "READ", prompt: ">" },
     { key: "videos", label: "PLAY", prompt: ">" },
-    { key: "buzz", label: "TALK", prompt: ">" },
+    { key: "buzz", label: "SHARE", prompt: ">" },
     { key: "you", label: "YOU", prompt: ">" },
   ];
   // Sources lives under You now (a sub-screen reached from the You tab),
@@ -1313,6 +1313,40 @@
     if (pb) pb.addEventListener("click", () => startAddPodcast());
   }
 
+  // Podcasts: a strip of show tiles (orange dot = new since you last tapped it, kept on this
+  // device only), tap a tile to see only that show, and Today / Yesterday labels in the list.
+  const POD_SEEN_KEY = "source_pod_seen";
+  let podFilter = null;
+  function podSeenMap() { try { const o = JSON.parse(localStorage.getItem(POD_SEEN_KEY) || "{}"); return o && typeof o === "object" ? o : {}; } catch (_) { return {}; } }
+  function podTilesHtml(list) {
+    const seen = podSeenMap(), names = [];
+    list.forEach(d => { const c = videoChannelOf(d); if (c && !names.includes(c)) names.push(c); });
+    const tiles = names.slice(0, 14).map(n => {
+      const newest = list.find(d => videoChannelOf(d) === n);
+      const fresh = newest && (Date.parse(newest.date) || 0) > (seen[n] || 0) && Object.keys(seen).length > 0;
+      return `<button type="button" class="story-tile${podFilter === n ? " is-active" : ""}" data-podshow="${escapeHtml(n)}" aria-pressed="${podFilter === n}"><span class="story-tile-box" style="background:${storyTileColor(n)}">${escapeHtml(storyInitials(n))}${fresh ? '<span class="story-dot"></span>' : ""}</span><span class="story-tile-name">${escapeHtml(n)}</span></button>`;
+    }).join("");
+    const line = podFilter
+      ? `<div class="stories-filter"><span>Showing only <strong>${escapeHtml(podFilter)}</strong>, newest first.</span><button type="button" class="stories-filter-clear" data-podclear="1">Show everything</button></div>`
+      : `<div class="stories-cap">Latest episode first. A dot means a new episode since you last tapped that show.</div>`;
+    return `<div class="stories-row pod-row"><div class="stories-tiles">${tiles}</div>${line}</div>`;
+  }
+  function wirePodTiles(root) {
+    root.querySelectorAll("[data-podshow]").forEach(b => b.addEventListener("click", () => {
+      const n = b.dataset.podshow;
+      if (podFilter === n) podFilter = null;
+      else { podFilter = n; const seen = podSeenMap(); seen[n] = Date.now(); try { localStorage.setItem(POD_SEEN_KEY, JSON.stringify(seen)); } catch (_) {} }
+      renderVideos({ quiet: true });
+    }));
+    const c = root.querySelector("[data-podclear]");
+    if (c) c.addEventListener("click", () => { podFilter = null; renderVideos({ quiet: true }); });
+  }
+  function podDayLabel(d) {
+    const t = Date.parse(d.date) || 0; if (!t) return "";
+    const now = new Date(); const day0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    if (t >= day0) return "Today"; if (t >= day0 - 86400000) return "Yesterday"; return "Earlier";
+  }
+
   async function renderVideos(opts) {
     const quiet = !!(opts && opts.quiet);
     const main = document.getElementById("main");
@@ -1324,9 +1358,11 @@
       if (activeTab !== "videos") return;
       const topBar = videosPillRowHtml() + (pod ? addPodcastBarHtml() : addChannelBarHtml());
       const edits = readVideoEdits();
-      const sorted = items
+      const sortedAll = items
         .filter(d => edits[videoChannelOf(d)] !== "hidden")
         .sort((a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0));
+      if (!pod) podFilter = null;
+      const sorted = pod && podFilter ? sortedAll.filter(d => videoChannelOf(d) === podFilter) : sortedAll;
       if (items.length === 0) {
         videoTopShown = false;
         main.innerHTML = `<div class="source-single-col-screen">${topBar}</div>` + stateBlock({ glyph: "\u2205", title: "NO SIGNAL", body: pod ? "No episodes available right now." : "No videos available right now." });
@@ -1354,7 +1390,11 @@
         topItems.forEach(d => entries.push({ d, role: "normal" }));
         entries.push({ role: "group", plain: true, label: "Everything else, newest first" });
       }
-      videoFoldEntries(rest).forEach(e => entries.push(e));
+      let lastDay = "";
+      videoFoldEntries(rest).forEach(e => {
+        if (pod && e.role !== "folded") { const dl = podDayLabel(e.d); if (dl && dl !== lastDay) { lastDay = dl; entries.push({ role: "group", plain: true, label: dl }); } }
+        entries.push(e);
+      });
       let n = 0;
       const html = entries.map(e => {
         if (e.role === "group") return relGroupHtml(e);
@@ -1362,9 +1402,10 @@
         if (e.role === "folded") return foldItemHtml(e, card);
         return e.role === "head" ? card + foldToggleHtml(e) : card;
       }).join("");
-      main.innerHTML = `<div class="source-single-col-screen">${topBar}${html}</div>`;
+      main.innerHTML = `<div class="source-single-col-screen">${topBar}${pod ? podTilesHtml(sortedAll) : ""}${html}</div>`;
       wireAddChannelBar(main);
       wireVideosPills(main);
+      if (pod) wirePodTiles(main);
       wireSaveButtons(main);
       wireVideoShareButtons(main);
       main.insertAdjacentHTML("beforeend", readFootnoteHtml());
@@ -3799,7 +3840,7 @@
           ${shareButton(d)}
           ${tuneButton(d)}
         </div>
-        ${isTrending ? `<button class="buzz-badge">🔥 Trending on Bluesky — see Talk</button>` : ""}
+        ${isTrending ? `<button class="buzz-badge">🔥 Trending on Bluesky — see Share</button>` : ""}
         <div class="reader-frame-wrap" id="readerFrameWrap" hidden></div>
       </div>`;
     const moreBtn = document.getElementById("readerMoreBtn");
@@ -4288,7 +4329,7 @@
           </a>
           ${headlinesOnly && !d.is_video ? cardExpandHtml(d) : ""}
           ${cardActionsHtml(d, !headlinesOnly)}
-          ${isTrending ? `<button class="buzz-badge">🔥 Trending on Bluesky — see Talk</button>` : ""}
+          ${isTrending ? `<button class="buzz-badge">🔥 Trending on Bluesky — see Share</button>` : ""}
         </div>`;
     }
 
@@ -4302,7 +4343,7 @@
           </a>
           ${d.is_video ? "" : cardExpandHtml(d)}
           ${cardActionsHtml(d)}
-          ${isTrending ? `<button class="buzz-badge">🔥 Trending on Bluesky — see Talk</button>` : ""}
+          ${isTrending ? `<button class="buzz-badge">🔥 Trending on Bluesky — see Share</button>` : ""}
         </div>`;
     }
 
@@ -4320,7 +4361,7 @@
           </div>
         </a>
         ${cardActionsHtml(d, true)}
-        ${isTrending ? `<button class="buzz-badge">🔥 Trending on Bluesky — see Talk</button>` : ""}
+        ${isTrending ? `<button class="buzz-badge">🔥 Trending on Bluesky — see Share</button>` : ""}
       </div>`;
   }
 
@@ -7417,7 +7458,7 @@
       </div>`;
 
     if (saves.length === 0) {
-      return shareRow + `<div class="card"><div class="card-meta">Nothing saved yet — tap "☆ Save" on any post in Read or Talk to keep it here.</div></div>`;
+      return shareRow + `<div class="card"><div class="card-meta">Nothing saved yet — tap "☆ Save" on any post in Read or Share to keep it here.</div></div>`;
     }
 
     const rows = saves.map(s => `
