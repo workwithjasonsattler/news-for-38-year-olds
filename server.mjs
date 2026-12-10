@@ -638,6 +638,17 @@ async function migrateDateFormats() {
 
 // One-time repair: recent headlines/excerpts saved with undecoded entities
 // (e.g. "Fl&aacute;vio"). Limited to the last 30 days so it stays cheap.
+// One-time: keep the People-style shopping/celebrity feed (feeds-api.dotdashmeredith.com) off the
+// shared news wire and out of Top Stories. Sets wire_eligible = 0 on matching registry rows; nothing
+// is deleted, and an admin can flip it back. Guarded by bot_state so it never runs twice.
+async function isolateDotdashFeeds() {
+  const done = await dbGet(`SELECT value FROM bot_state WHERE key = 'dotdash_isolated'`);
+  if (done) return;
+  const r = await dbRun(`UPDATE feeds SET wire_eligible = 0 WHERE feed_url LIKE '%dotdashmeredith.com%' OR outlet LIKE '%dotdashmeredith%'`);
+  console.log(`Isolated dotdashmeredith feeds from the wire (${r && r.rowsAffected != null ? r.rowsAffected : "?"} row(s)).`);
+  await dbRun(`INSERT OR REPLACE INTO bot_state (key, value) VALUES ('dotdash_isolated', '1')`);
+}
+
 async function migrateEntityHeadlines() {
   const done = await dbGet(`SELECT value FROM bot_state WHERE key = 'entity_headlines_migrated'`);
   if (done) return;
@@ -8908,6 +8919,7 @@ async function start() {
       await step("migrateFeedsJsonIfNeeded", migrateFeedsJsonIfNeeded);
       await step("migrateDateFormats", migrateDateFormats);
       await step("migrateEntityHeadlines", migrateEntityHeadlines);
+      await step("isolateDotdashFeeds", isolateDotdashFeeds);
       await step("autoSeedIfEmpty", autoSeedIfEmpty);
       await step("migrateTopicIdToJoinTable", migrateTopicIdToJoinTable);
       await step("seedYoutubeChannels", seedYoutubeChannels);
