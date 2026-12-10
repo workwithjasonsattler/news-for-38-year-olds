@@ -1347,6 +1347,17 @@
     if (t >= day0) return "Today"; if (t >= day0 - 86400000) return "Yesterday"; return "Earlier";
   }
 
+  // Podcast episode row: square cover (the episode's own artwork, else the show's initials
+  // tile), show name and time, headline, and the same Save / Share / tune buttons as a card.
+  function podItemHtml(d) {
+    const title = d.title || d.headline || "";
+    const show = d.outlet || d.source || "";
+    const art = d.image_url
+      ? `<img class="pod-art" src="${escapeHtml(d.image_url)}" alt="" loading="lazy" onerror="this.outerHTML='<span class=&quot;pod-art pod-art-ini&quot; style=&quot;background:${storyTileColor(show)}&quot;>${escapeHtml(storyInitials(show))}</span>'">`
+      : `<span class="pod-art pod-art-ini" style="background:${storyTileColor(show)}">${escapeHtml(storyInitials(show))}</span>`;
+    return `<div class="pod-item"><a class="pod-main" href="${escapeHtml(d.link || "#")}" target="_blank" rel="noopener">${art}<span class="pod-body"><span class="pod-meta">${escapeHtml(show)} \u00b7 ${relTime(d.date)}</span><span class="pod-title">${newDotHtml(d)}${escapeHtml(title)}</span></span></a><div class="pod-actions">${cardActionsHtml(d, true)}</div></div>`;
+  }
+
   async function renderVideos(opts) {
     const quiet = !!(opts && opts.quiet);
     const main = document.getElementById("main");
@@ -1398,7 +1409,7 @@
       let n = 0;
       const html = entries.map(e => {
         if (e.role === "group") return relGroupHtml(e);
-        const card = renderDispatchCard(e.d, false, n++ === 0, null);
+        const card = pod ? podItemHtml(e.d) : renderDispatchCard(e.d, false, n++ === 0, null);
         if (e.role === "folded") return foldItemHtml(e, card);
         return e.role === "head" ? card + foldToggleHtml(e) : card;
       }).join("");
