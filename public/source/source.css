@@ -3722,3 +3722,4 @@ body.imgs-off #main.read-mobile-classic .mc-row.mc-top.ts-pm-lead { padding-top:
 .story-tile { width: 68px; }
 .story-tile-name { max-width: 68px; padding: 0 2px; box-sizing: border-box; }
 .stories-cap-empty { padding-top: 6px; }
+body:not([data-layout="desktop"]) .stories-row { padding-left: 16px; padding-right: 16px; }

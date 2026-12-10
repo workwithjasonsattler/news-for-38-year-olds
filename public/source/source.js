@@ -6498,8 +6498,11 @@
       el.id = "storiesRow";
       el.className = "stories-row";
       const lastTop = Array.from(host.querySelectorAll(".mc-list .mc-row.mc-top")).pop();
+      // Place the row AFTER the whole Top Stories block (its footer), never between the
+      // last story and the footer.
+      const tsFoot = Array.from(host.querySelectorAll(".ts-foot")).pop();
       if (storyFilter || !lastTop) host.insertAdjacentElement("afterbegin", el);
-      else lastTop.insertAdjacentElement("afterend", el);
+      else (tsFoot || lastTop).insertAdjacentElement("afterend", el);
       const names = topPublicationNames();
       const wire = names.length ? await topPublicationWire() : [];
       if (activeTab !== "read" || !el.isConnected) { el.remove(); return; }
