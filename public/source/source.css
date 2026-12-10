@@ -3712,3 +3712,13 @@ body.imgs-off #main.read-mobile-classic .mc-row.mc-top.ts-pm-lead { padding-top:
 .ob2-links { display: flex; justify-content: center; gap: 22px; margin-top: 14px; }
 .ob2-links a { font-size: 14px; color: var(--ink); min-height: 44px; display: inline-flex; align-items: center; }
 .onboarding.ob2 .ob-whats-this { position: static; margin: 0; padding: 0; }
+
+/* Top sources header, empty state, and tile spacing so names never run together */
+.stories-row { min-height: 150px; }
+.stories-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 2px 2px; }
+.stories-head-title { font-family: var(--display); font-weight: 700; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink); }
+.stories-head-link { background: none; border: 0; padding: 10px 2px; min-height: 44px; font: inherit; font-size: 14px; font-weight: 600; color: var(--ink); text-decoration: underline; cursor: pointer; }
+.stories-tiles { gap: 10px; }
+.story-tile { width: 68px; }
+.story-tile-name { max-width: 68px; padding: 0 2px; box-sizing: border-box; }
+.stories-cap-empty { padding-top: 6px; }

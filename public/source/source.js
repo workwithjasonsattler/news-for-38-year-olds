@@ -6522,11 +6522,15 @@
         const lead = list[0] || { outlet: active, source: active };
         capHtml = `<div class="stories-filter"><span class="stories-filter-text">${list.length ? "Showing only" : "Nothing lately from"} <strong>${escapeHtml(active)}</strong>${list.length ? ", newest first." : "."} Top Stories is paused.</span><span class="stories-filter-tools">${support ? `<a class="mc-support" href="${escapeHtml(support.url)}" target="_blank" rel="noopener" aria-label="${escapeHtml(support.label)}">Support</a>` : ""}${tuneButton(lead)}<button type="button" class="stories-filter-clear" id="storyClear">Show everything</button></span></div>`;
       } else {
-        capHtml = tiles.length ? `<div class="stories-cap">Your top sources, latest post first. An orange dot means something new.</div>` : "";
-        if (!tiles.length) { el.remove(); return; }
+        capHtml = tiles.length
+          ? `<div class="stories-cap">Your top sources, latest post first. An orange dot means something new.</div>`
+          : `<div class="stories-cap stories-cap-empty">Pick 3 to 10 sources. A dot shows when one has something new.</div>`;
       }
+      const emptyTiles = [0, 1, 2].map(() => `<button type="button" class="story-tile top-pub-edit" aria-label="Pick your top sources"><span class="story-tile-box story-add-box">+</span></button>`).join("");
+      const headHtml = `<div class="stories-head"><span class="stories-head-title">Top sources</span><button type="button" class="stories-head-link top-pub-edit">${tiles.length ? "Edit" : "Set these"}</button></div>`;
       el.innerHTML = `
-        <div class="stories-tiles">${tileHtml}</div>
+        ${active ? "" : headHtml}
+        <div class="stories-tiles">${tiles.length ? tileHtml : emptyTiles}</div>
         ${capHtml}`;
       const strip = el.querySelector(".stories-tiles");
       if (strip && storyTilesScroll) { strip.scrollLeft = storyTilesScroll; storyTilesScroll = 0; }
