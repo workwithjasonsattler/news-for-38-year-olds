@@ -196,15 +196,15 @@ struct SmallView: View {
     let entry: SourceEntry
 
     // Headline first, then the source underneath. Shows three stories if they fit, otherwise two.
-    private func list(_ count: Int) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            ForEach(entry.stories.prefix(count)) { s in
+    private func list(_ limits: [Int]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(entry.stories.prefix(limits.count).enumerated()), id: \.element.id) { pair in
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(s.headline)
+                    Text(pair.element.headline)
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(.fg)
-                        .lineLimit(3)
-                    Text(s.outlet)
+                        .lineLimit(limits[pair.offset])
+                    Text(pair.element.outlet)
                         .font(.system(size: 9, weight: .bold))
                         .foregroundColor(Color.fg.opacity(0.55))
                         .lineLimit(1)
@@ -219,10 +219,12 @@ struct SmallView: View {
             if entry.stories.isEmpty {
                 Text(entry.empty).font(.system(size: 11)).foregroundColor(Color.fg.opacity(0.7))
             } else {
+                // Three short headlines if they fit; otherwise the lead story gets up to three lines
+                // and the second up to two; otherwise just the lead story.
                 ViewThatFits(in: .vertical) {
-                    list(3)
-                    list(2)
-                    list(1)
+                    list([2, 2, 1])
+                    list([3, 2])
+                    list([3])
                 }
             }
             Spacer(minLength: 0)
