@@ -197,15 +197,15 @@ struct SmallView: View {
 
     // Headline first, then the source underneath. Shows three stories if they fit, otherwise two.
     private func list(_ limits: [Int]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             ForEach(Array(entry.stories.prefix(limits.count).enumerated()), id: \.element.id) { pair in
                 VStack(alignment: .leading, spacing: 1) {
                     Text(pair.element.headline)
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 10.5, weight: .bold))
                         .foregroundColor(.fg)
                         .lineLimit(limits[pair.offset])
                     Text(pair.element.outlet)
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.system(size: 8.5, weight: .semibold))
                         .foregroundColor(Color.fg.opacity(0.55))
                         .lineLimit(1)
                 }
@@ -214,7 +214,7 @@ struct SmallView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 4) {
             Wordmark()
             if entry.stories.isEmpty {
                 Text(entry.empty).font(.system(size: 11)).foregroundColor(Color.fg.opacity(0.7))
@@ -222,14 +222,16 @@ struct SmallView: View {
                 // Three short headlines if they fit; otherwise the lead story gets up to three lines
                 // and the second up to two; otherwise just the lead story.
                 ViewThatFits(in: .vertical) {
-                    list([2, 2, 1])
-                    list([3, 2])
+                    list([2, 2, 2])
+                    list([2, 2])
                     list([3])
                 }
             }
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, -2)
+        .padding(.vertical, -6)
         .widgetURL(URL(string: "source://read?top=1"))
         .sourceBackground()
     }
@@ -238,7 +240,7 @@ struct SmallView: View {
 struct MediumView: View {
     let entry: SourceEntry
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline) {
                 Wordmark()
                 Spacer()
@@ -264,6 +266,8 @@ struct MediumView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, -2)
+        .padding(.vertical, -6)
         .widgetURL(URL(string: "source://read?top=1"))
         .sourceBackground()
     }
