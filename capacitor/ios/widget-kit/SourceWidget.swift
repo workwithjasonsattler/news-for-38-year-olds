@@ -190,17 +190,35 @@ struct Meta: View {
 
 struct SmallView: View {
     let entry: SourceEntry
+
+    // Headline first, then the source underneath. Shows three stories if they fit, otherwise two.
+    private func list(_ count: Int) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            ForEach(entry.stories.prefix(count)) { s in
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(s.headline)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(.fg)
+                        .lineLimit(2)
+                    Text(s.outlet)
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundColor(Color.fg.opacity(0.55))
+                        .lineLimit(1)
+                }
+            }
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Wordmark()
             if entry.stories.isEmpty {
                 Text(entry.empty).font(.system(size: 11)).foregroundColor(Color.fg.opacity(0.7))
             } else {
-                ForEach(entry.stories.prefix(3)) { s in
-                    (Text(s.outlet + " ").fontWeight(.bold).foregroundColor(Color.fg.opacity(0.55)) + Text(s.headline).fontWeight(.semibold))
-                        .font(.system(size: 11))
-                        .foregroundColor(.fg)
-                        .lineLimit(2)
+                ViewThatFits(in: .vertical) {
+                    list(3)
+                    list(2)
+                    list(1)
                 }
             }
             Spacer(minLength: 0)
