@@ -289,7 +289,7 @@ struct InlineView: View {
     let entry: SourceEntry
     var body: some View {
         if let s = entry.stories.first {
-            Text("\(s.headline) \u2014 \(s.outlet)").widgetURL(URL(string: "source://read?top=1"))
+            Text("\(s.headline) · \(s.outlet)").widgetURL(URL(string: "source://read?top=1"))
         } else {
             Text("SOURCE! Top Stories").widgetURL(URL(string: "source://read?top=1"))
         }
