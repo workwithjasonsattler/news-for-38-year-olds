@@ -223,6 +223,7 @@ struct SmallView: View {
                 // and the second up to two; otherwise just the lead story.
                 ViewThatFits(in: .vertical) {
                     list([2, 2, 2])
+                    list([2, 2, 1])
                     list([2, 2])
                     list([3])
                 }
