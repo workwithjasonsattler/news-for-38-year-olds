@@ -8589,7 +8589,17 @@
         if (data && data.url && !handleSourceSchemeUrl(data.url)) handleIncomingAuthUrl(data.url);
       });
       window.Capacitor.Plugins.App.getLaunchUrl()
-        .then((res) => { if (res && res.url && !handleSourceSchemeUrl(res.url)) handleIncomingAuthUrl(res.url); })
+        .then((res) => {
+          if (!res || !res.url) return;
+          // The launch URL is returned again after every page load, so handle it ONCE per app
+          // session. Without this a widget tap reloads the page, finds the same launch URL and
+          // reloads again, in a loop (and the story page's Back link could never leave it).
+          let done = null;
+          try { done = sessionStorage.getItem("source_launch_done"); } catch (_) {}
+          if (done === res.url) return;
+          try { sessionStorage.setItem("source_launch_done", res.url); } catch (_) {}
+          if (!handleSourceSchemeUrl(res.url)) handleIncomingAuthUrl(res.url);
+        })
         .catch(() => { /* not launched via a URL — nothing to do */ });
     }
 
