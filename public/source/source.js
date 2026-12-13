@@ -4680,6 +4680,7 @@
           ${escapeHtml(s.outlet || s.name || "Custom source")}${s.is_corporate ? `<span class="source-corporate-mark" title="${escapeHtml(s.parent_company || "Corporate/conglomerate-owned")}">*</span>` : ""}
           <span class="tile-sheet-chip-x" data-remove-outlet="${escapeHtml(s.outlet || "")}" data-remove-custom="${s.custom_source_id || ""}">×</span>
         </span>`).join("");
+      const ownedFollowing = (sprayBarData?.sprays || []).some(sp => sp.slug === mix.slug);
       body = `
         <div class="manage-screen-head">
           <h2 class="manage-screen-title">${escapeHtml(mix.name)}</h2>
@@ -4697,6 +4698,10 @@
         <div class="tile-sheet-toggle-row">
           <span>Public</span>
           <button class="tile-sheet-switch${mix.is_public ? " on" : ""}" id="mgVisibilityToggle" role="switch" aria-checked="${mix.is_public}" aria-label="Make this RSS Pack public"></button>
+        </div>
+        <div class="tile-sheet-toggle-row">
+          <span>In your Read toggle</span>
+          <button class="tile-sheet-switch${ownedFollowing ? " on" : ""}" id="mgFollowToggle" role="switch" aria-checked="${ownedFollowing}" aria-label="Show ${escapeHtml(mix.name)} as a pill on Read"></button>
         </div>
         <div class="manage-screen-field">
           <div class="create-flow-label">Byline (optional)</div>
@@ -4729,6 +4734,8 @@
       document.getElementById("mgCopyBtn").addEventListener("click", () => cloneAndEditPack(mix));
     } else {
       wireManageEdit(mix);
+      const ft = document.getElementById("mgFollowToggle");
+      if (ft) ft.addEventListener("click", () => toggleFollowPack(mix.slug));
     }
   }
 
