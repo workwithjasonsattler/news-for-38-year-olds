@@ -861,11 +861,11 @@ input, textarea, select { font-family: inherit; font-size: 16px; }
 }
 .spray-toggle {
   display: flex;
-  /* row-reverse both right-justifies the bar AND mirrors pill order
-     in one move: DOM order stays All -> News/Headlines -> your Sprays
-     -> +Create, but it renders (right to left) Create -> Sprays ->
-     Headlines -> All, packed flush against the right edge. */
-  flex-direction: row-reverse;
+  /* Normal order, left to right: All, News/Headlines, Best of Bluesky,
+     your Packs, then + Add pinned at the right edge. (It used to be
+     row-reverse, which put All last and started the scroll at the right
+     edge, so the first pills were cut off.) */
+  flex-direction: row;
   gap: 6px;
   overflow-x: auto;
   padding: 10px 14px;
@@ -3237,7 +3237,7 @@ body[data-tab="read"] #main > .card-scroll .card-scroll-discuss { padding-left: 
    on collapsed rows, first-session card.
    --------------------------------------------------------------- */
 .spray-pill-menu {
-  position: sticky; left: 0; z-index: 2;
+  position: sticky; right: 0; z-index: 2;
   background: var(--ink); color: #fff; border-color: var(--ink);
   font-weight: 600;
 }
@@ -3650,7 +3650,7 @@ body { overscroll-behavior-y: none; }
 
 
 /* ---- Top Stories: compact by default, optional lead picture ---- */
-.spray-pill-menu { position: static; }
+.spray-pill-menu { position: sticky; right: 0; margin-left: auto; }
 .rel-group.top-head.ts-head { margin: 10px 16px 0; padding: 0; border: 1.5px solid var(--ink); border-bottom: 0; border-radius: 12px 12px 0 0; background: #fff; overflow: hidden; }
 .ts-band { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--ink); color: #fff; padding: 7px 12px; }
 .ts-band-title { font: 800 13px var(--display); letter-spacing: 0.08em; white-space: nowrap; }

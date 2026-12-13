@@ -1585,11 +1585,11 @@
       <div class="spray-picker-card">
         <div class="spray-picker-head"><span><strong>Add to your reading</strong></span>
           <button class="spray-picker-close" id="addMenuClose" aria-label="Close">\u00d7</button></div>
-        <button type="button" class="tune-opt" data-act="browse"><span class="tune-opt-title">Browse RSS Packs</span><span class="tune-opt-sub">Ready-made collections of sources. Follow one in a tap.</span></button>
-        <button type="button" class="tune-opt" data-act="feed"><span class="tune-opt-title">Add a feed</span><span class="tune-opt-sub">Paste any site's address. SOURCE! finds its feed.</span></button>
-        <button type="button" class="tune-opt" data-act="create"><span class="tune-opt-title">Create an RSS Pack</span><span class="tune-opt-sub">Build your own collection and share it.</span></button>
-        <button type="button" class="tune-opt" data-act="feeds"><span class="tune-opt-title">Feeds and RSS Packs</span><span class="tune-opt-sub">Everything you follow and build, in one place.</span></button>
-        <button type="button" class="tune-opt" data-act="import"><span class="tune-opt-title">Import from another reader</span><span class="tune-opt-sub">Bring your feeds from Feedly, Inoreader, NetNewsWire and others.</span></button>
+        <button type="button" class="tune-opt" data-act="browse"><span class="tune-opt-title">Browse Packs</span><span class="tune-opt-sub">Ready-made collections of sources. Follow one in a tap.</span></button>
+        <button type="button" class="tune-opt" data-act="feed"><span class="tune-opt-title">Add a source</span><span class="tune-opt-sub">Paste any site's address. SOURCE! finds it.</span></button>
+        <button type="button" class="tune-opt" data-act="create"><span class="tune-opt-title">Create a Pack</span><span class="tune-opt-sub">Build your own collection and share it.</span></button>
+        <button type="button" class="tune-opt" data-act="feeds"><span class="tune-opt-title">Sources and Packs</span><span class="tune-opt-sub">Everything you follow and build, in one place.</span></button>
+        <button type="button" class="tune-opt" data-act="import"><span class="tune-opt-title">Import from another reader</span><span class="tune-opt-sub">Bring your sources from Feedly, Inoreader, NetNewsWire and others.</span></button>
       </div>`;
     document.body.appendChild(el);
     el.addEventListener("click", (e) => {
@@ -2984,6 +2984,11 @@
     if (keys.length !== 1 || keys[0] === "all") return "";
     const k = keys[0];
     if (k === "__bluesky") return "Best of Bluesky";
+    if (myFeed && myFeed.slug === k) {
+      let when = "";
+      try { const dt = new Date(myFeed.started); if (myFeed.started && !isNaN(dt)) when = ", made " + dt.toLocaleDateString([], { month: "short", day: "numeric" }); } catch (_) {}
+      return "My Feed (your copy of Headlines" + when + ")";
+    }
     const meta = mixMetaCache.get(k);
     return sprayDisplayName(k, (meta && meta.name) || (k === OFFICIAL_NEWS_SLUG ? "Headlines" : k));
   }
@@ -3052,11 +3057,12 @@
   function topHeadHtml(e) {
     const h = e.head || { newCount: 0, srcCount: 0, lens: "" };
     const newBtn = h.newCount > 0 ? `<button type="button" class="top-new" id="topNewJump"><span class="top-new-dot" aria-hidden="true"></span>${h.newCount} new</button>` : "";
-    const who = h.lens ? `its ${h.srcCount} source${h.srcCount === 1 ? "" : "s"}` : `your ${h.srcCount} source${h.srcCount === 1 ? "" : "s"}`;
+    const who = `${h.lens ? "its" : "your"} ${h.srcCount} source${h.srcCount === 1 ? "" : "s"} with stories`;
     const count = `<button type="button" class="caption-link" id="srcCountBtn">${who}</button>`;
-    const rule = `${h.lens ? escapeHtml(h.lens) + " \u00b7 most" : "Most"} covered by ${count}${h.page > 0 ? ` \u00b7 ${h.from} to ${h.to}` : ""} \u00b7 <button type="button" class="caption-link" data-topdelta="-10">Turn off</button>`;
-    const note = h.nothingNew ? `<div class="ts-note">Nothing new in Top Stories${h.hasMore ? ` \u00b7 <button type="button" class="caption-link" id="tsShowNext">Show the next ${h.size} \u203a</button>` : ""}</div>` : "";
-    const none = e.none ? `<div class="ts-none">None of these sources cover the same story yet. Newest first below.</div>` : "";
+    const social = h.lens === "Best of Bluesky";
+    const rule = social ? `Best of Bluesky \u00b7 posts are never ranked \u00b7 <button type="button" class="caption-link" data-topdelta="-10">Turn off</button>` : `${h.lens ? escapeHtml(h.lens) + " \u00b7 most" : "Most"} covered by ${count}${h.page > 0 ? ` \u00b7 ${h.from} to ${h.to}` : ""} \u00b7 <button type="button" class="caption-link" data-topdelta="-10">Turn off</button>`;
+    const note = h.nothingNew ? `<div class="ts-note">Checked ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} \u00b7 nothing new in Top Stories${h.hasMore ? ` \u00b7 <button type="button" class="caption-link" id="tsShowNext">Show the next ${h.size} \u203a</button>` : ""}</div>` : "";
+    const none = e.none ? `<div class="ts-none">${social ? "Top Stories does not rank Bluesky posts. Newest first below." : "No story is covered by two of these sources yet. Newest first below."}</div>` : "";
     return `<div class="rel-group plain top-head ts-head"><div class="ts-band"><span class="ts-band-title">TOP STORIES</span>${newBtn}</div><div class="ts-rule">${rule}</div>${note}${none}</div>`;
   }
   function coverageHeadHtml(c) {
@@ -3076,7 +3082,8 @@
   function packsIncludedLine() {
     try {
       const names = (sprayBarData && Array.isArray(sprayBarData.sprays) ? sprayBarData.sprays : []).map(x => x && x.name).filter(Boolean).slice(0, 8);
-      return names.length ? ` All includes the Packs you follow: ${names.map(escapeHtml).join(", ")}.` : "";
+      void names;
+      return " All is the shared news sources plus any you added yourself. Edits you make in My Feed apply only there. Sports, movies, podcasts and public media show only under their own pills.";
     } catch (_) { return ""; }
   }
   function openSourcesSheet() {
@@ -5211,7 +5218,7 @@
         return;
       }
       if (!result.candidates || result.candidates.length === 0) {
-        toast("Couldn't find a feed there automatically — try pasting the direct RSS feed URL instead.");
+        toast("We couldn't find a source at that address. Try pasting the site's direct link instead.");
         return;
       }
       openFeedDiscoveryPicker(result.candidates, input);
@@ -6514,6 +6521,7 @@
       const tsFoot = Array.from(host.querySelectorAll(".ts-foot")).pop();
       if (storyFilter || !lastTop) host.insertAdjacentElement("afterbegin", el);
       else (tsFoot || lastTop).insertAdjacentElement("afterend", el);
+      try { await ensureMyFeedLoaded(); } catch (_) {}
       const names = topPublicationNames();
       const wire = names.length ? await topPublicationWire() : [];
       if (activeTab !== "read" || !el.isConnected) { el.remove(); return; }
