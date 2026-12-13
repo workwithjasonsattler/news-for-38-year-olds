@@ -138,7 +138,7 @@ export function countWidgetNew(rows, { since, now = Date.now(), defaultMutes = [
 // Strings the widget prints, kept on the server so wording changes need no app build.
 export const WIDGET_LABELS = {
   title: "Top Stories",
-  normal: "Covered by most sources today",
+  normal: "Most covered today, one per source",
   fallback_title: "Newest first",
   fallback_sub: "by time",
   caught_up: "You are caught up. See you tomorrow.",
