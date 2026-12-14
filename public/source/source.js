@@ -49,6 +49,7 @@
       const data = await api("/api/me");
       currentUser = (data && data.user) || null;
     } catch (e) { currentUser = null; }
+    if (sprayBarData && sprayBarData._fallback) sprayBarData = null; // re-read pills for whoever is signed in now
     if (currentUser && localStorage.getItem("source_onboarding_pending")) {
       setTimeout(() => { applyPendingOnboarding(); }, 0);
     }
@@ -1507,20 +1508,22 @@
   }
 
   async function loadSprayBar(force) {
-    if (sprayBarData && !force) return sprayBarData;
+    // A placeholder (signed-out, or a failed request) is never kept as the answer:
+    // it used to stick and hide every Pack pill until something forced a refetch.
+    if (sprayBarData && !force && !sprayBarData._fallback) return sprayBarData;
     if (!currentUser) {
       // Packs picked on the first screen stay on this device until sign-in, and
       // show as tabs meanwhile (applyPendingOnboarding merges them into the account).
       const held = readPendingOnboarding();
       const sprays = ((held && held.packs) || []).filter(sl => sl && sl !== OFFICIAL_NEWS_SLUG)
         .map(sl => ({ slug: sl, name: (held.names && held.names[sl]) || sl }));
-      sprayBarData = { news: { slug: OFFICIAL_NEWS_SLUG, name: "SOURCE! News" }, sprays };
+      sprayBarData = { news: { slug: OFFICIAL_NEWS_SLUG, name: "SOURCE! News" }, sprays, _fallback: true };
       return sprayBarData;
     }
     try {
       sprayBarData = await api("/api/my/spray-bar");
     } catch (e) {
-      sprayBarData = { news: { slug: OFFICIAL_NEWS_SLUG, name: "SOURCE! News" }, sprays: [] };
+      sprayBarData = { news: { slug: OFFICIAL_NEWS_SLUG, name: "SOURCE! News" }, sprays: [], _fallback: true };
     }
     return sprayBarData;
   }
