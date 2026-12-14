@@ -6095,7 +6095,7 @@ function widgetRateOk(ip) {
   return rec.count <= 30;
 }
 const WIDGET_THUMB_CACHE = new Map(); // id -> { ts, buf }
-const WIDGET_THUMB_MAX = 20;
+const WIDGET_THUMB_MAX = 40; // square + wide version of up to 5 stories, with room to spare
 const WIDGET_THUMB_TTL_MS = 60 * 60 * 1000;
 const WIDGET_THUMB_MAX_BYTES = 6 * 1024 * 1024;
 function widgetBase(req) {
@@ -6113,17 +6113,30 @@ app.get("/api/widget/top", async (req, res) => {
       // Every story that has a picture gets a small thumbnail, served from this
       // server (resized, cached) so outlets never see a reader's IP address.
       const imageById = new Map();
+      // Outlets that have a logo on file, so the widget can show a logo instead of
+      // plain gray text (and instead of an initials tile when a story has no picture).
+      let logoSet = new Set();
+      try {
+        const lr = await dbAll(`SELECT outlet FROM outlet_logos WHERE png IS NOT NULL`);
+        logoSet = new Set(lr.map((r) => r.outlet));
+      } catch (_) {}
       const stories = top.stories.map((s) => {
         const { image, ...rest } = s;
         const ok = /^https?:\/\//i.test(image || "");
         if (ok) imageById.set(s.id, image);
-        return { ...rest, thumb: ok ? `/api/widget/thumb/${encodeURIComponent(s.id)}.jpg` : null };
+        const idq = encodeURIComponent(s.id);
+        return {
+          ...rest,
+          thumb: ok ? `/api/widget/thumb/${idq}.jpg` : null,          // small square
+          hero: ok ? `/api/widget/thumb/${idq}.jpg?s=wide` : null,    // wide picture for the big layouts
+          logo: logoSet.has(s.outlet) ? `/api/logo?o=${encodeURIComponent(s.outlet)}` : null,
+        };
       });
       widgetTopCache = { ts: Date.now(), body: { updated: new Date().toISOString(), rule: top.rule, fallback: top.fallback, labels: WIDGET_LABELS, stories }, imageById };
     }
     const base = widgetBase(req);
     const n = Math.min(5, Math.max(1, parseInt(req.query.n, 10) || 3));
-    const body = { ...widgetTopCache.body, stories: widgetTopCache.body.stories.slice(0, n).map(s => ({ ...s, thumb: s.thumb ? base + s.thumb : null })) };
+    const body = { ...widgetTopCache.body, stories: widgetTopCache.body.stories.slice(0, n).map(s => ({ ...s, thumb: s.thumb ? base + s.thumb : null, hero: s.hero ? base + s.hero : null, logo: s.logo ? base + s.logo : null })) };
     res.set("Cache-Control", "public, max-age=300");
     res.json(body);
   } catch (e) {
@@ -6158,7 +6171,9 @@ app.get("/api/widget/thumb/:id.jpg", async (req, res) => {
   if (!widgetRateOk(ip)) return res.status(429).end();
   try {
     const id = String(req.params.id);
-    const hit = WIDGET_THUMB_CACHE.get(id);
+    const wide = req.query.s === "wide";
+    const ckey = wide ? id + "|wide" : id;
+    const hit = WIDGET_THUMB_CACHE.get(ckey);
     let buf = hit && Date.now() - hit.ts < WIDGET_THUMB_TTL_MS ? hit.buf : null;
     if (!buf) {
       const src = widgetTopCache && widgetTopCache.imageById && widgetTopCache.imageById.get(id);
@@ -6169,9 +6184,11 @@ app.get("/api/widget/thumb/:id.jpg", async (req, res) => {
       if (len && len > WIDGET_THUMB_MAX_BYTES) return res.status(404).end();
       const raw = Buffer.from(await r.arrayBuffer());
       if (raw.length > WIDGET_THUMB_MAX_BYTES) return res.status(404).end();
-      buf = await sharp(raw, { failOn: "none" }).rotate().resize(300, 300, { fit: "cover", position: "attention" }).jpeg({ quality: 72, mozjpeg: true }).toBuffer();
+      buf = await sharp(raw, { failOn: "none" }).rotate()
+        .resize(wide ? 720 : 300, wide ? 450 : 300, { fit: "cover", position: "attention" })
+        .jpeg({ quality: wide ? 74 : 72, mozjpeg: true }).toBuffer();
       if (WIDGET_THUMB_CACHE.size >= WIDGET_THUMB_MAX) WIDGET_THUMB_CACHE.clear();
-      WIDGET_THUMB_CACHE.set(id, { ts: Date.now(), buf });
+      WIDGET_THUMB_CACHE.set(ckey, { ts: Date.now(), buf });
     }
     res.set("Content-Type", "image/jpeg");
     res.set("Cache-Control", "public, max-age=86400, immutable");
