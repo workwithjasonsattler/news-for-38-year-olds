@@ -799,7 +799,7 @@ input, textarea, select { font-family: inherit; font-size: 16px; }
   border: 1px solid var(--line);
   border-radius: 8px;
   font-family: var(--body);
-  font-size: 13px;
+  font-size: 16px;   /* iOS zooms the page for fields under 16px */
   background: var(--bg);
   color: var(--ink);
 }
@@ -1003,7 +1003,7 @@ input, textarea, select { font-family: inherit; font-size: 16px; }
   border: 1px solid var(--line);
   color: var(--ink);
   font-family: var(--body);
-  font-size: 14px;
+  font-size: 16px;   /* under 16px makes iOS zoom the whole page when the field is focused */
   border-radius: 8px;
   box-sizing: border-box;
 }
@@ -3733,3 +3733,7 @@ body:not([data-layout="desktop"]) .stories-row { padding-left: 16px; padding-rig
 .pod-meta { display: block; font-size: 13px; color: var(--ink-muted); margin-bottom: 3px; }
 .pod-title { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-weight: 700; font-size: 17px; line-height: 1.22; }
 .pod-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0 0 84px; }
+
+/* The page never scrolls sideways. clip (not hidden) so sticky headers keep working. */
+html, body { overflow-x: clip; max-width: 100%; }
+#main > *, .source-single-col-screen > * { min-width: 0; max-width: 100%; }

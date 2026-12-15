@@ -1545,11 +1545,17 @@
   // drift out of sync with each other.
   async function getSprayBarPills() {
     await loadSprayBar();
-    return [
+    const pills = [
       { key: "all", label: "All", removable: false },
       { key: sprayBarData.news.slug, label: sprayDisplayName(sprayBarData.news.slug, sprayBarData.news.name) || "News", removable: false },
       { key: "__bluesky", label: "Best of Bluesky", removable: false },
     ].concat(sprayBarData.sprays.map(s => ({ key: s.slug, label: sprayDisplayName(s.slug, s.name), removable: true })));
+    // If the lens on screen has no pill (a stale list), show one for it instead of
+    // leaving every pill unhighlighted.
+    for (const k of activeSprayKeys) {
+      if (k && k !== "all" && !pills.some(p => p.key === k)) pills.push({ key: k, label: (k === "__bluesky" ? "Best of Bluesky" : ((typeof mixMetaCache !== "undefined" && mixMetaCache.get(k) && mixMetaCache.get(k).name) || k)), removable: false });
+    }
+    return pills;
   }
 
   // Removes an RSS Pack from the reader's own bar/sidebar list (DELETE
@@ -4448,6 +4454,7 @@
   // framing — those two ideas were largely the same thing wearing
   // different clothes; this collapses them into one coherent area.
   let sourcesBrowseFilter = "";
+  let sourcesSearchTyping = false;
   let sourcesDetailOutlet = null; // which registry row is expanded
   let sourcesDetailMixes = null;  // cached for-source() result for it
 
@@ -5380,11 +5387,15 @@
     if (search) {
       search.addEventListener("input", debounce((e) => {
         sourcesBrowseFilter = e.target.value;
+        sourcesSearchTyping = true;
         renderSources();
       }, 200));
       // keep focus after a debounced re-render triggered by typing
-      search.focus();
-      search.setSelectionRange(search.value.length, search.value.length);
+      if (sourcesSearchTyping) {
+        sourcesSearchTyping = false;
+        search.focus();
+        search.setSelectionRange(search.value.length, search.value.length);
+      }
     }
 
     document.querySelectorAll(".source-row-head").forEach(btn => {
@@ -8678,6 +8689,10 @@
       if (Date.now() - readLoadedAt > 10 * 60 * 1000) renderRead();
     };
     document.addEventListener("visibilitychange", backToApp);
+    // iOS can leave the page panned sideways after the keyboard closes. Put it back.
+    document.addEventListener("focusout", () => {
+      setTimeout(() => { if (window.scrollX) window.scrollTo(0, window.scrollY); }, 80);
+    });
     window.addEventListener("pageshow", backToApp);
     if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App) {
       try { window.Capacitor.Plugins.App.addListener("appStateChange", (st) => { if (st && st.isActive) backToApp(); }); } catch (_) {}
