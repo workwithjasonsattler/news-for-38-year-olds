@@ -3032,6 +3032,21 @@
     ranked = ranked.slice(0, TOP_STORIES_CAP);
     const total = ranked.length;
     const size = topSize();
+    // If fewer topics qualify than the reader asked to see, fill the gap with the newest stories
+    // that are not already shown (one per source), and say so on screen.
+    const fillers = [];
+    if (total >= 1 && total < size) {
+      const usedIds = new Set();
+      ranked.forEach(c => c.items.forEach(o => usedIds.add(String(o.id))));
+      const seenOutlets = new Set();
+      topPoolFor(shown, 48).slice().sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0)).forEach(o => {
+        if (fillers.length >= size - total) return;
+        const ok = String(o.outlet || o.source || "").trim().toLowerCase();
+        if (!ok || usedIds.has(String(o.id)) || seenOutlets.has(ok)) return;
+        seenOutlets.add(ok);
+        fillers.push(o);
+      });
+    }
     const pages = Math.max(1, Math.ceil(total / size));
     if (topPage >= pages) topPage = pages - 1;
     if (topPage < 0) topPage = 0;
@@ -3052,11 +3067,16 @@
       const outlets = (c.outlets || []).filter(Boolean);
       topClusters.set(String(lead.id), { items: sorted, headline: lead.title || lead.headline || "" });
       body.push({ d: lead, role: "normal", top: true, ci: i, num: from + i + 1, lead: topPage === 0 && i === 0 && topStyle() === "picture", pic: topStyle() === "picture",
-        last: !paged && i === picked.length - 1,
+        last: !paged && i === picked.length - 1 && !fillers.length,
         others: Math.max(0, outlets.length - 1),
         cov: { n: outlets.length, of: Math.max(srcCount, outlets.length) } });
     });
-    const head = { newCount: shown.filter(dispatchIsNew).length, srcCount, lens: lensName(), page: topPage, from: from + 1, to: from + picked.length,
+    fillers.forEach((o, j) => {
+      reps.add(o);
+      body.push({ d: o, role: "normal", top: true, filler: true, ci: picked.length + j, num: total + j + 1, lead: false, pic: topStyle() === "picture",
+        last: j === fillers.length - 1, others: 0, cov: { n: 1, of: Math.max(srcCount, 1) } });
+    });
+    const head = { fillCount: fillers.length, coveredCount: total, newCount: shown.filter(dispatchIsNew).length, srcCount, lens: lensName(), page: topPage, from: from + 1, to: from + picked.length + fillers.length,
       nothingNew: topNothingNew && topPage === 0, hasMore: total > size, size };
     if (!body.length) return { entries: [{ role: "group", stepper: true, head, none: true }], reps };
     const entries = [{ role: "group", stepper: true, head }].concat(body);
@@ -3071,8 +3091,9 @@
     const social = h.lens === "Best of Bluesky";
     const rule = social ? `Best of Bluesky \u00b7 posts are never ranked \u00b7 <button type="button" class="caption-link" data-topdelta="-10">Turn off</button>` : `${h.lens ? escapeHtml(h.lens) + " \u00b7 most" : "Most"} covered by ${count}${h.page > 0 ? ` \u00b7 ${h.from} to ${h.to}` : ""} \u00b7 <button type="button" class="caption-link" data-topdelta="-10">Turn off</button>`;
     const note = h.nothingNew ? `<div class="ts-note">Checked ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} \u00b7 nothing new in Top Stories${h.hasMore ? ` \u00b7 <button type="button" class="caption-link" id="tsShowNext">Show the next ${h.size} \u203a</button>` : ""}</div>` : "";
+    const fillNote = h.fillCount > 0 ? `<div class="ts-note">${h.coveredCount} stor${h.coveredCount === 1 ? "y is" : "ies are"} covered by more than one source. The rest are the newest.</div>` : "";
     const none = e.none ? `<div class="ts-none">${social ? "Top Stories does not rank Bluesky posts. Newest first below." : "No story is covered by two of these sources yet. Newest first below."}</div>` : "";
-    return `<div class="rel-group plain top-head ts-head"><div class="ts-band"><span class="ts-band-title">TOP STORIES</span>${newBtn}</div><div class="ts-rule">${rule}</div>${note}${none}</div>`;
+    return `<div class="rel-group plain top-head ts-head"><div class="ts-band"><span class="ts-band-title">TOP STORIES</span>${newBtn}</div><div class="ts-rule">${rule}</div>${note}${fillNote}${none}</div>`;
   }
   function coverageHeadHtml(c) {
     const back = `<button type="button" class="cov-back" id="covBack">\u2039 Top Stories</button>`;
@@ -4044,7 +4065,7 @@
             <span class="mc-title">${newDotHtml(d)}${title}</span>
           </button>
           ${tuneButton(d, "mc-more")}
-          ${isTop ? `<div class="ts-cov"><button type="button" class="mc-fullcov" data-sid="${id}">Full coverage \u203a</button></div>` : ""}
+          ${isTop && !e.filler ? `<div class="ts-cov"><button type="button" class="mc-fullcov" data-sid="${id}">Full coverage \u203a</button></div>` : ""}
           ${isHero ? `<img class="mc-hero" id="hero-${id}" alt="" onload="if(this.naturalWidth<120){n38DropPicture(this)}else{this.classList.add('loaded')}" onerror="n38DropPicture(this)">` : ""}
           <div class="mc-body" hidden>
             ${d.link ? `<a class="mc-img-link" href="${escapeHtml(d.link)}" target="_blank" rel="noopener"><img class="mc-img" id="thumb-${id}" alt="" ${d.image_url ? `data-src="${escapeHtml(d.image_url)}"` : ""} onload="this.classList.add('loaded')" onerror="this.remove()"></a>` : ""}
