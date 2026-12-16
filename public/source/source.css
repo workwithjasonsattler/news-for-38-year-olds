@@ -3737,3 +3737,36 @@ body:not([data-layout="desktop"]) .stories-row { padding-left: 16px; padding-rig
 /* The page never scrolls sideways. clip (not hidden) so sticky headers keep working. */
 html, body { overflow-x: clip; max-width: 100%; }
 #main > *, .source-single-col-screen > * { min-width: 0; max-width: 100%; }
+
+/* ---- Your Packs screen (phones): one list behind the pill row ---- */
+.yp-screen { padding-bottom: 28px; }
+.yp-head { display: flex; align-items: center; justify-content: space-between; background: var(--ink); color: #fff; margin: 0 -16px 18px; padding: 14px 16px; }
+.yp-title { font-family: var(--display); font-weight: 700; font-size: 20px; letter-spacing: -0.01em; }
+.yp-done { background: none; border: 0; color: #fff; font: inherit; font-size: 16px; text-decoration: underline; min-height: 44px; min-width: 44px; padding: 0 4px; cursor: pointer; }
+.yp-section { margin-bottom: 26px; }
+.yp-h { margin: 0 0 4px; font-family: var(--display); font-size: 18px; letter-spacing: -0.01em; }
+.yp-sub { margin: 0 0 10px; font-size: 14px; line-height: 1.35; color: var(--ink-muted); }
+.yp-list { border-top: 1px solid var(--line); }
+.yp-row { display: flex; align-items: center; gap: 8px; min-height: 56px; border-bottom: 1px solid var(--line); }
+.yp-grip { flex: 0 0 22px; display: flex; justify-content: center; color: var(--ink-muted); }
+.yp-name { flex: 1 1 auto; min-width: 0; font-size: 16px; font-weight: 600; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.yp-note { font-size: 13px; font-weight: 400; color: var(--ink-muted); }
+.yp-move { flex: 0 0 auto; display: flex; }
+.yp-arrow { width: 36px; height: 44px; border: 0; background: none; font-size: 18px; color: var(--ink); cursor: pointer; }
+.yp-arrow:disabled { opacity: 0.25; cursor: default; }
+.yp-switch { position: relative; flex: 0 0 52px; width: 52px; height: 44px; border: 0; background: none; cursor: pointer; padding: 0; }
+.yp-switch::before { content: ""; position: absolute; left: 6px; top: 11px; width: 40px; height: 22px; border-radius: 12px; background: #C9CAC3; }
+.yp-switch::after { content: ""; position: absolute; top: 13px; left: 8px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: left 0.15s; }
+.yp-switch.on::before { background: var(--ink); }
+.yp-switch.on::after { left: 26px; }
+.yp-switch:focus-visible, .yp-arrow:focus-visible, .yp-build:focus-visible, .yp-done:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.yp-link { background: none; border: 0; color: var(--ink); text-decoration: underline; font: inherit; font-size: 15px; min-height: 44px; padding: 0; cursor: pointer; }
+.yp-empty { padding: 14px 0; font-size: 15px; color: var(--ink-muted); }
+.yp-search input { width: 100%; box-sizing: border-box; font-size: 16px; min-height: 46px; padding: 0 14px; border: 1.5px solid var(--ink); border-radius: 10px; background: #fff; color: var(--ink); }
+.yp-search { margin: 0 0 6px; }
+.yp-build { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 56px; background: none; border: 0; border-bottom: 1px solid var(--line); font: inherit; font-size: 16px; font-weight: 600; color: var(--ink); text-align: left; padding: 0; cursor: pointer; }
+.yp-build em { font-style: normal; font-size: 20px; color: var(--ink-muted); }
+.yp-addbox { padding: 12px 0 14px; border-bottom: 1px solid var(--line); }
+.yp-addrow { display: flex; gap: 8px; }
+.yp-addrow input { flex: 1 1 auto; min-width: 0; box-sizing: border-box; font-size: 16px; min-height: 44px; padding: 0 12px; border: 1.5px solid var(--ink); border-radius: 10px; background: #fff; color: var(--ink); }
+@media (prefers-reduced-motion: reduce) { .yp-switch::after { transition: none; } }

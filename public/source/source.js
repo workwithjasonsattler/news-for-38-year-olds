@@ -927,6 +927,7 @@
   // own "Add a Feed" box) instead of just landing on the tab and making
   // them scroll/hunt for it themselves.
   async function jumpToAddFeed() {
+    if (getLayoutMode() !== "desktop") yourPacksAddOpen = true;
     await switchTab("sources");
     const input = document.getElementById("quickAddFeedInput");
     if (input) {
@@ -1539,17 +1540,26 @@
     renderRead();
   }
 
+  // Pills the reader switched off on the Your Packs screen that the server has no
+  // removal for (the News pill and Best of Bluesky). Device-only, said so on screen.
+  function readHiddenPills() {
+    try { const a = JSON.parse(localStorage.getItem("source_hidden_pills") || "[]"); return Array.isArray(a) ? a : []; } catch (e) { return []; }
+  }
+  function writeHiddenPills(list) {
+    try { localStorage.setItem("source_hidden_pills", JSON.stringify(list)); } catch (e) { /* storage blocked: the pill just stays on */ }
+  }
+
   // Shared by both the horizontal pill bar (renderSprayToggle) and the
   // Classic view's vertical sidebar (renderClassicSidebar) — same
   // underlying list, two different renderings of it, so they can never
   // drift out of sync with each other.
   async function getSprayBarPills() {
     await loadSprayBar();
-    const pills = [
-      { key: "all", label: "All", removable: false },
-      { key: sprayBarData.news.slug, label: sprayDisplayName(sprayBarData.news.slug, sprayBarData.news.name) || "News", removable: false },
-      { key: "__bluesky", label: "Best of Bluesky", removable: false },
-    ].concat(sprayBarData.sprays.map(s => ({ key: s.slug, label: sprayDisplayName(s.slug, s.name), removable: true })));
+    const hiddenPills = readHiddenPills(); // News and Best of Bluesky can be switched off on the Your Packs screen (this device only)
+    const pills = [{ key: "all", label: "All", removable: false }];
+    if (!hiddenPills.includes("__news")) pills.push({ key: sprayBarData.news.slug, label: sprayDisplayName(sprayBarData.news.slug, sprayBarData.news.name) || "News", removable: false });
+    if (!hiddenPills.includes("__bluesky")) pills.push({ key: "__bluesky", label: "Best of Bluesky", removable: false });
+    sprayBarData.sprays.forEach(s => pills.push({ key: s.slug, label: sprayDisplayName(s.slug, s.name), removable: true }));
     // If the lens on screen has no pill (a stale list), show one for it instead of
     // leaving every pill unhighlighted.
     for (const k of activeSprayKeys) {
@@ -4888,11 +4898,225 @@
     });
   }
 
+
+  // ---------------------------------------------------------------
+  // YOUR PACKS (phones) — one list behind the pill row. Always-on Packs are the
+  // pills on Read, in order; Other Packs are not on Read, one switch brings one
+  // back; Build More holds the ways to add. Switching a pill off hides the pill
+  // only: the Pack stays, and All is unchanged. Desktop keeps the older Feeds
+  // screen for now.
+  // ---------------------------------------------------------------
+  let yourPacksAddOpen = false;
+  let yourPacksShowAllOther = false;
+  let yourPacksBusy = false;
+  let yourPacksHintTimer = null;
+  const YP_HINTS = ["Detroit", "climate", "public media", "baseball cards"];
+
+  function ypGripSvg() {
+    return '<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M1 3h12M1 7h12M1 11h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+  }
+
+  async function renderYourPacksScreen(quiet) {
+    const main = document.getElementById("main");
+    if (!main) return;
+    const scrollY = window.scrollY;
+    if (yourPacksHintTimer) { clearInterval(yourPacksHintTimer); yourPacksHintTimer = null; }
+    if (!quiet) {
+      main.innerHTML = `<div class="source-single-col-screen yp-screen">` + stateBlock({ title: "LOADING YOUR PACKS", body: "Just a moment...", spin: true }) + `</div>`;
+    }
+    let bar, mine, official;
+    try {
+      [bar, mine, official] = await Promise.all([
+        loadSprayBar(),
+        loadMyMixes(),
+        officialPacksCache || api("/api/mixes/official"),
+      ]);
+    } catch (e) {
+      if (activeTab !== "sources") return;
+      main.innerHTML = `<div class="source-single-col-screen yp-screen"><div class="sources-back-row"><button class="btn" id="ypDone" type="button">\u2039 You</button><span class="sources-back-title">Your Packs</span></div><div class="card"><div class="card-meta">Couldn't load your Packs. Try again in a moment.</div></div></div>`;
+      document.getElementById("ypDone")?.addEventListener("click", () => switchTab("you"));
+      return;
+    }
+    if (activeTab !== "sources" || manageState || createFlowState || browseState || yourFeedState) return; // the reader moved on while this loaded
+    officialPacksCache = Array.isArray(official) ? official : [];
+    const hidden = readHiddenPills();
+    const newsSlug = bar.news.slug;
+    const onBar = new Set(bar.sprays.map(s => s.slug));
+    const always = [{ kind: "all", name: "All" }];
+    if (!hidden.includes("__news")) always.push({ kind: "news", slug: newsSlug, name: sprayDisplayName(newsSlug, bar.news.name) || "News" });
+    if (!hidden.includes("__bluesky")) always.push({ kind: "bluesky", name: "Best of Bluesky" });
+    bar.sprays.forEach((s, i) => always.push({ kind: "pack", slug: s.slug, name: sprayDisplayName(s.slug, s.name), idx: i }));
+
+    const other = [];
+    if (hidden.includes("__news")) other.push({ kind: "news", slug: newsSlug, name: sprayDisplayName(newsSlug, bar.news.name) || "News", note: "Hidden on this device" });
+    if (hidden.includes("__bluesky")) other.push({ kind: "bluesky", name: "Best of Bluesky", note: "Hidden on this device" });
+    const seen = new Set([newsSlug]);
+    (Array.isArray(mine) ? mine : []).forEach(m => { if (m && m.slug && !onBar.has(m.slug) && !seen.has(m.slug)) { seen.add(m.slug); other.push({ kind: "pack", slug: m.slug, name: sprayDisplayName(m.slug, m.name), note: m.is_my_feed ? "Your copy of Headlines" : "" }); } });
+    officialPacksCache.forEach(m => { if (m && m.slug && !onBar.has(m.slug) && !seen.has(m.slug)) { seen.add(m.slug); other.push({ kind: "pack", slug: m.slug, name: sprayDisplayName(m.slug, m.name), note: "" }); } });
+    const otherShown = yourPacksShowAllOther ? other : other.slice(0, 8);
+
+    const row = (r, isOn) => {
+      const canMove = isOn && r.kind === "pack";
+      const arrows = canMove ? `<span class="yp-move"><button type="button" class="yp-arrow" data-act="up" aria-label="Move ${escapeHtml(r.name)} up" ${r.idx === 0 ? "disabled" : ""}>\u2191</button><button type="button" class="yp-arrow" data-act="down" aria-label="Move ${escapeHtml(r.name)} down" ${r.idx === bar.sprays.length - 1 ? "disabled" : ""}>\u2193</button></span>` : `<span class="yp-move"></span>`;
+      if (r.kind === "all") {
+        return `<div class="yp-row yp-fixed"><span class="yp-grip"></span><span class="yp-name">All<span class="yp-note">Always first</span></span></div>`;
+      }
+      return `<div class="yp-row" data-kind="${r.kind}" data-slug="${escapeHtml(r.slug || "")}" data-name="${escapeHtml(r.name)}">
+        <span class="yp-grip">${canMove ? ypGripSvg() : ""}</span>
+        <span class="yp-name">${escapeHtml(r.name)}${r.note ? `<span class="yp-note">${escapeHtml(r.note)}</span>` : ""}</span>
+        ${arrows}
+        <button type="button" class="yp-switch${isOn ? " on" : ""}" role="switch" aria-checked="${isOn}" data-act="toggle" aria-label="Show ${escapeHtml(r.name)} pill on Read"></button>
+      </div>`;
+    };
+
+    main.innerHTML = `
+      <div class="source-single-col-screen yp-screen">
+        <div class="yp-head"><span class="yp-title">Your Packs</span><button class="yp-done" id="ypDone" type="button">Done</button></div>
+        <div class="yp-section">
+          <h2 class="yp-h">Your Always-on Packs</h2>
+          <p class="yp-sub">These are the pills on Read, in this order. Switch one off and only the pill goes. The Pack stays.</p>
+          <div class="yp-list">${always.map(r => row(r, true)).join("")}</div>
+        </div>
+        <div class="yp-section">
+          <h2 class="yp-h">Your Other Packs</h2>
+          <p class="yp-sub">Not on Read. One switch brings one back.</p>
+          ${other.length ? `<div class="yp-list">${otherShown.map(r => row(r, false)).join("")}</div>${other.length > otherShown.length ? `<button type="button" class="yp-link" id="ypMoreOther">Show ${other.length - otherShown.length} more</button>` : ""}` : `<div class="yp-empty">Every Pack you have is on Read.</div>`}
+        </div>
+        <div class="yp-section">
+          <h2 class="yp-h">Build More</h2>
+          <form class="yp-search" id="ypSearchForm" role="search"><input type="search" id="ypSearch" enterkeyhint="search" autocomplete="off" aria-label="Search Packs" placeholder="${escapeHtml(YP_HINTS[0])}"></form>
+          <p class="yp-sub">Examples change as you wait. They are examples, never rankings.</p>
+          <div class="yp-list">
+            <button type="button" class="yp-build" data-build="create"><span>Make a new Pack</span><em>\u203a</em></button>
+            <button type="button" class="yp-build" data-build="site"><span>Add any site</span><em>${yourPacksAddOpen ? "\u2212" : "+"}</em></button>
+            ${yourPacksAddOpen ? `<div class="yp-addbox"><p class="yp-sub" style="margin:0 0 8px;">Paste a site's address. SOURCE! finds the source and checks it loads.</p><div class="yp-addrow"><input type="text" id="quickAddFeedInput" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="Paste a site's address" aria-label="Site address"><button class="btn primary" id="quickAddFeedBtn" type="button">Add</button></div></div>` : ""}
+            <button type="button" class="yp-build" data-build="import"><span>Bring your sources</span><em>\u203a</em></button>
+            <button type="button" class="yp-build" data-build="follow"><span>Packs to follow</span><em>\u203a</em></button>
+          </div>
+        </div>
+      </div>`;
+    window.scrollTo(0, quiet ? scrollY : 0);
+    wireYourPacks(bar);
+  }
+
+  function ypLeaveHiddenLens(key) {
+    if (activeSprayKeys.has(key)) {
+      activeSprayKeys.delete(key);
+      if (activeSprayKeys.size === 0) activeSprayKeys.add("all");
+      persistActiveSprayKeys();
+    }
+  }
+
+  async function ypToggleRow(kind, slug, name, wasOn) {
+    if (yourPacksBusy) return;
+    // News and Best of Bluesky: hidden on this device only, signed in or not.
+    if (kind === "news" || kind === "bluesky") {
+      const k = kind === "news" ? "__news" : "__bluesky";
+      const list = readHiddenPills().filter(x => x !== k);
+      if (wasOn) { list.push(k); ypLeaveHiddenLens(kind === "news" ? slug : "__bluesky"); }
+      writeHiddenPills(list);
+      toast(wasOn ? `${name} is off Read on this device. It is still in Your Other Packs.` : `${name} is back on Read.`);
+      renderYourPacksScreen(true);
+      return;
+    }
+    if (!requireSignIn("Sign in to change your Packs.", () => ypToggleRow(kind, slug, name, wasOn))) return;
+    yourPacksBusy = true;
+    try {
+      if (wasOn) {
+        ypLeaveHiddenLens(slug);
+        await api(`/api/my/spray-bar/${encodeURIComponent(slug)}`, { method: "DELETE" });
+        toast(`${name} is off Read. The Pack is still here.`);
+      } else {
+        await api("/api/my/spray-bar/add", { method: "POST", body: JSON.stringify({ slug }) });
+        toast(`Added ${name} to Read.`);
+      }
+      await loadSprayBar(true);
+    } catch (e) {
+      toast(e.message || "Couldn't change that Pack.");
+    } finally {
+      yourPacksBusy = false;
+    }
+    renderYourPacksScreen(true);
+  }
+
+  async function ypMoveRow(slug, dir, bar) {
+    if (yourPacksBusy) return;
+    if (!requireSignIn("Sign in to change your Packs.", null)) return;
+    const slugs = bar.sprays.map(s => s.slug);
+    const i = slugs.indexOf(slug);
+    const j = dir === "up" ? i - 1 : i + 1;
+    if (i < 0 || j < 0 || j >= slugs.length) return;
+    [slugs[i], slugs[j]] = [slugs[j], slugs[i]];
+    yourPacksBusy = true;
+    try {
+      await api("/api/my/spray-bar", { method: "POST", body: JSON.stringify({ sprays: slugs }) });
+      await loadSprayBar(true);
+    } catch (e) {
+      toast(e.message || "Couldn't reorder your Packs.");
+    } finally {
+      yourPacksBusy = false;
+    }
+    renderYourPacksScreen(true);
+  }
+
+  function wireYourPacks(bar) {
+    const root = document.querySelector(".yp-screen");
+    if (!root) return;
+    root.querySelector("#ypDone")?.addEventListener("click", () => switchTab("you"));
+    root.querySelector("#ypMoreOther")?.addEventListener("click", () => { yourPacksShowAllOther = true; renderYourPacksScreen(true); });
+    root.addEventListener("click", (e) => {
+      const act = e.target.closest("[data-act]");
+      const rowEl = e.target.closest(".yp-row[data-kind]");
+      if (act && rowEl) {
+        const kind = rowEl.dataset.kind, slug = rowEl.dataset.slug, name = rowEl.dataset.name;
+        if (act.dataset.act === "toggle") ypToggleRow(kind, slug, name, act.getAttribute("aria-checked") === "true");
+        else if (act.dataset.act === "up" || act.dataset.act === "down") ypMoveRow(slug, act.dataset.act, bar);
+        return;
+      }
+      const b = e.target.closest("[data-build]");
+      if (!b) return;
+      const what = b.dataset.build;
+      if (what === "create") openCreateFlow();
+      else if (what === "import") openImportSheet();
+      else if (what === "follow") openPublicPackPicker();
+      else if (what === "site") { yourPacksAddOpen = !yourPacksAddOpen; renderYourPacksScreen(true); }
+    });
+    const addInput = root.querySelector("#quickAddFeedInput");
+    const addBtn = root.querySelector("#quickAddFeedBtn");
+    if (addInput && addBtn) {
+      const submitAdd = () => { if (!requireSignIn("Sign in to add a site.", null)) return; quickAddFeed(addInput, addBtn); };
+      addBtn.addEventListener("click", submitAdd);
+      addInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); submitAdd(); } });
+    }
+    // Search opens the Packs store with the words filled in. Placeholder examples rotate until typing starts.
+    const input = root.querySelector("#ypSearch");
+    const form = root.querySelector("#ypSearchForm");
+    if (form && input) {
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const q = input.value.trim();
+        input.blur();
+        if (!q) return;
+        await openPublicPackPicker();
+        const si = document.getElementById("publicPackPickerSearch");
+        if (si && publicPackPickerState) { si.value = q; publicPackPickerState.query = q; renderPublicPackPickerResults(false); }
+      });
+      let h = 0;
+      yourPacksHintTimer = setInterval(() => {
+        if (!document.getElementById("ypSearch")) { clearInterval(yourPacksHintTimer); yourPacksHintTimer = null; return; }
+        if (input.value) return;
+        h = (h + 1) % YP_HINTS.length;
+        input.placeholder = YP_HINTS[h];
+      }, 3500);
+    }
+  }
+
   async function renderSources() {
     if (yourFeedState) return renderYourFeedScreen();
     if (manageState) return renderManageScreen();
     if (createFlowState) return renderCreateFlow();
     if (browseState) return renderBrowseScreen();
+    if (getLayoutMode() !== "desktop") return renderYourPacksScreen(false);
 
     const main = document.getElementById("main");
     main.innerHTML = stateBlock({ title: "LOADING SOURCE LIST", body: "Querying the registry...", spin: true });
