@@ -1523,6 +1523,8 @@
   // untouched.
   function sprayDisplayName(slug, name) {
     if (slug === OFFICIAL_NEWS_SLUG) return "Headlines";
+    // A My Feed slug looks like "my-feed-18f118"; a pill must never show it.
+    if (/^my-feed(-|$)/.test(String(slug || ""))) return "My Feed";
     return name;
   }
 
@@ -1581,7 +1583,7 @@
     // If the lens on screen has no pill (a stale list), show one for it instead of
     // leaving every pill unhighlighted.
     for (const k of activeSprayKeys) {
-      if (k && k !== "all" && !pills.some(p => p.key === k)) pills.push({ key: k, label: (k === "__bluesky" ? "Best of Bluesky" : ((typeof mixMetaCache !== "undefined" && mixMetaCache.get(k) && mixMetaCache.get(k).name) || k)), removable: false });
+      if (k && k !== "all" && !pills.some(p => p.key === k)) pills.push({ key: k, label: (k === "__bluesky" ? "Best of Bluesky" : sprayDisplayName(k, (typeof mixMetaCache !== "undefined" && mixMetaCache.get(k) && mixMetaCache.get(k).name) || k)), removable: false });
     }
     return pills;
   }

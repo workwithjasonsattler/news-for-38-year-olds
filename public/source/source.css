@@ -882,8 +882,7 @@ input, textarea, select { font-family: inherit; font-size: 16px; }
      softens both edges so a reader can tell there's more to scroll to
      before they've swiped at all. Harmless when the bar doesn't
      overflow — nothing sits under the faded strip in that case. */
-  mask-image: linear-gradient(to right, transparent, black 18px, black calc(100% - 18px), transparent);
-  -webkit-mask-image: linear-gradient(to right, transparent, black 18px, black calc(100% - 18px), transparent);
+  scroll-padding: 0 14px;
 }
 .spray-toggle::-webkit-scrollbar { display: none; }
 .read-promise-caption {
@@ -3237,7 +3236,7 @@ body[data-tab="read"] #main > .card-scroll .card-scroll-discuss { padding-left: 
    on collapsed rows, first-session card.
    --------------------------------------------------------------- */
 .spray-pill-menu {
-  position: sticky; right: 0; z-index: 2;
+  position: static;
   background: var(--ink); color: #fff; border-color: var(--ink);
   font-weight: 600;
 }
@@ -3650,7 +3649,7 @@ body { overscroll-behavior-y: none; }
 
 
 /* ---- Top Stories: compact by default, optional lead picture ---- */
-.spray-pill-menu { position: sticky; right: 0; margin-left: auto; }
+.spray-pill-menu { position: static; margin-left: auto; flex: none; }
 .rel-group.top-head.ts-head { margin: 10px 16px 0; padding: 0; border: 1.5px solid var(--ink); border-bottom: 0; border-radius: 12px 12px 0 0; background: #fff; overflow: hidden; }
 .ts-band { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--ink); color: #fff; padding: 7px 12px; }
 .ts-band-title { font: 800 13px var(--display); letter-spacing: 0.08em; white-space: nowrap; }
@@ -3770,3 +3769,7 @@ html, body { overflow-x: clip; max-width: 100%; }
 .yp-addrow { display: flex; gap: 8px; }
 .yp-addrow input { flex: 1 1 auto; min-width: 0; box-sizing: border-box; font-size: 16px; min-height: 44px; padding: 0 12px; border: 1.5px solid var(--ink); border-radius: 10px; background: #fff; color: var(--ink); }
 @media (prefers-reduced-motion: reduce) { .yp-switch::after { transition: none; } }
+
+/* Pill row: every pill and + Add keep their width, + Add is the last item in the row (never over a pill). */
+.spray-toggle .spray-pill { flex: none; }
+.spray-toggle::after { content: ""; flex: none; width: 2px; }
