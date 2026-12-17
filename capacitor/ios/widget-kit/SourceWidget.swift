@@ -163,64 +163,61 @@ struct Wordmark: View {
     }
 }
 
-// The rule the widget follows, and when it last fetched. Quiet on purpose.
-struct RuleLine: View {
-    let entry: SourceEntry
-    var body: some View {
-        HStack(spacing: 3) {
-            Text(entry.subtitle.isEmpty ? entry.title : entry.subtitle)
-            Text("·")
-            Text("Updated")
-            Text(entry.date, style: .time)
-        }
-        .font(.system(size: 9))
-        .foregroundColor(Color.fg.opacity(0.55))
-        .lineLimit(1)
-        .minimumScaleFactor(0.8)
-    }
+// Shortest possible age: 27m, 2h, 1d. No "ago", no "min.".
+private func shortAge(_ d: Date?, now: Date) -> String? {
+    guard let d = d else { return nil }
+    let secs = max(0, now.timeIntervalSince(d))
+    if secs < 3600 { return "\(max(1, Int(secs / 60)))m" }
+    if secs < 86400 { return "\(Int(secs / 3600))h" }
+    return "\(Int(secs / 86400))d"
 }
 
-// Outlet as plain text, other sources, and how old the story is. Example:
-// "PBS News · +4 sources · 45m". Never a logo.
+// Metadata line: "Outlet · +N · 27m". Truncation order: drop "+N" first, then cut the
+// outlet name with an ellipsis. The time is never cut. Never a logo.
 struct SourceLine: View {
     let item: StoryItem
+    let now: Date
+    private var age: String? { shortAge(item.date, now: now) }
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            line(showOthers: true, cutName: false)
+            line(showOthers: false, cutName: false)
+            line(showOthers: false, cutName: true)
+        }
+        .font(.system(size: 12))
+        .foregroundColor(Color.fg.opacity(0.6))
+    }
+    @ViewBuilder
+    private func line(showOthers: Bool, cutName: Bool) -> some View {
         HStack(spacing: 4) {
-            Text(item.outlet).fontWeight(.bold).lineLimit(1)
-            if item.others > 0 {
-                Text("·")
-                Text(item.others == 1 ? "+1 source" : "+\(item.others) sources").lineLimit(1)
+            if cutName {
+                Text(item.outlet).fontWeight(.bold).lineLimit(1).truncationMode(.tail)
+            } else {
+                Text(item.outlet).fontWeight(.bold).lineLimit(1).fixedSize(horizontal: true, vertical: false)
             }
-            if let d = item.date {
-                Text("·")
-                Text(d, format: .relative(presentation: .numeric, unitsStyle: .abbreviated)).lineLimit(1)
+            if showOthers && item.others > 0 {
+                Text("·").fixedSize()
+                Text("+\(item.others)").lineLimit(1).fixedSize()
+            }
+            if let a = age {
+                Text("·").fixedSize()
+                Text(a).lineLimit(1).fixedSize().layoutPriority(2)
             }
         }
-        .font(.system(size: 11))
-        .foregroundColor(Color.fg.opacity(0.6))
     }
 }
 
-// A square thumbnail at a fixed size, or a paper tile with the outlet's initial.
-// Rows stay aligned whether or not a picture exists.
+// A real picture only. With no image nothing is drawn: no tile, no placeholder,
+// and the headline runs the full width of the row.
 struct Thumb: View {
     let item: StoryItem
     let size: CGFloat
     var body: some View {
-        Group {
-            if let img = item.image {
-                Image(uiImage: img).resizable().scaledToFill()
-            } else {
-                ZStack {
-                    Color.paper
-                    Text(String(item.outlet.trimmingCharacters(in: .whitespaces).prefix(1)).uppercased())
-                        .font(.system(size: size * 0.4, weight: .heavy))
-                        .foregroundColor(Color.ink.opacity(0.55))
-                }
-            }
+        if let img = item.image {
+            Image(uiImage: img).resizable().scaledToFill()
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
         }
-        .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 }
 
@@ -238,20 +235,28 @@ struct Header: View {
     }
 }
 
-// One footer line: the rule and when the widget last updated.
+// One footer line, 11 pt, never wraps. If the full rule does not fit it shortens to
+// "Most covered today, one per source · Updated 3:12 PM" and cuts nothing else.
 struct Footer: View {
     let entry: SourceEntry
     var body: some View {
-        HStack(spacing: 3) {
-            Text(entry.subtitle.isEmpty ? entry.title : entry.subtitle)
-            Text("·")
-            Text("Updated")
-            Text(entry.date, style: .time)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 3) {
+                Text(entry.subtitle.isEmpty ? entry.title : entry.subtitle).lineLimit(1).fixedSize()
+                Text("·")
+                Text("Updated")
+                Text(entry.date, style: .time)
+            }
+            HStack(spacing: 3) {
+                Text("Most covered today, one per source").lineLimit(1).fixedSize()
+                Text("·")
+                Text("Updated")
+                Text(entry.date, style: .time)
+            }
         }
-        .font(.system(size: 10))
+        .font(.system(size: 11))
         .foregroundColor(Color.fg.opacity(0.55))
         .lineLimit(1)
-        .minimumScaleFactor(0.8)
     }
 }
 
@@ -259,27 +264,42 @@ private func storyURL(_ s: StoryItem) -> URL {
     URL(string: "source://story?id=\(s.id)") ?? URL(string: "source://read?top=1")!
 }
 
-// Medium: one story. Headline 18, square thumbnail 84 on the right.
+// One story row: metadata line over a bold headline (up to 3 lines, no shrinking),
+// with a fixed square thumbnail on the right only when there is a real image.
+struct StoryRow: View {
+    let item: StoryItem
+    let now: Date
+    let headlineSize: CGFloat
+    let thumbSize: CGFloat
+    var body: some View {
+        Link(destination: storyURL(item)) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    SourceLine(item: item, now: now)
+                    Text(item.headline)
+                        .font(.system(size: headlineSize, weight: .bold))
+                        .foregroundColor(.fg)
+                        .lineLimit(3)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Thumb(item: item, size: thumbSize)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+// Medium: one story, headline about 20 pt, thumbnail 96 when there is an image.
 struct MediumView: View {
     let entry: SourceEntry
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             Header(size: 20)
             if let s = entry.stories.first {
-                Link(destination: storyURL(s)) {
-                    HStack(alignment: .top, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            SourceLine(item: s)
-                            Text(s.headline)
-                                .font(.system(size: 18, weight: .heavy))
-                                .foregroundColor(.fg)
-                                .lineLimit(3)
-                            Spacer(minLength: 0)
-                        }
-                        Thumb(item: s, size: 84)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
+                StoryRow(item: s, now: entry.date, headlineSize: 20, thumbSize: 96)
+                Spacer(minLength: 0)
                 Footer(entry: entry)
             } else {
                 Text(entry.empty).font(.system(size: 12)).foregroundColor(Color.fg.opacity(0.7))
@@ -292,36 +312,23 @@ struct MediumView: View {
     }
 }
 
-// Large: three stories. Lead headline 19 (3 lines) with an 88 thumbnail; rows 18 (2 lines) with 72.
+// Large: three stories, headline 17.5 bold up to 3 lines, thumbnail 76, hairline dividers.
 struct LargeView: View {
     let entry: SourceEntry
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Header(size: 22)
+        VStack(alignment: .leading, spacing: 0) {
+            Header(size: 22).padding(.bottom, 2)
             if entry.stories.isEmpty {
                 Text(entry.empty).font(.system(size: 13)).foregroundColor(Color.fg.opacity(0.7))
                 Spacer(minLength: 0)
             } else {
-                ForEach(Array(entry.stories.prefix(3).enumerated()), id: \.element.id) { pair in
-                    let s = pair.element
-                    let lead = pair.offset == 0
-                    Link(destination: storyURL(s)) {
-                        HStack(alignment: .top, spacing: 12) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                SourceLine(item: s)
-                                Text(s.headline)
-                                    .font(.system(size: lead ? 19 : 18, weight: .heavy))
-                                    .foregroundColor(.fg)
-                                    .lineLimit(lead ? 3 : 2)
-                                Spacer(minLength: 0)
-                            }
-                            Thumb(item: s, size: lead ? 88 : 72)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: lead ? 88 : 72, alignment: .leading)
+                let rows = Array(entry.stories.prefix(3))
+                ForEach(Array(rows.enumerated()), id: \.element.id) { pair in
+                    if pair.offset > 0 {
+                        Rectangle().fill(Color.fg.opacity(0.18)).frame(height: 0.5)
                     }
-                    if pair.offset < min(3, entry.stories.count) - 1 {
-                        Divider().opacity(0.5)
-                    }
+                    StoryRow(item: pair.element, now: entry.date, headlineSize: 17.5, thumbSize: 76)
+                        .padding(.vertical, 6)
                 }
                 Spacer(minLength: 0)
                 Footer(entry: entry)
