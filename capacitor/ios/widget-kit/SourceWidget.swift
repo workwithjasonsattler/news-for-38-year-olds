@@ -17,7 +17,7 @@ struct APIStory: Decodable {
     let date: String?
     let thumb: String?
     let hero: String?   // wide picture, used for the lead story
-    let logo: String?   // unused now: outlets are shown as plain text
+    let logo: String?   // outlet logo, used only when a story has no photo
     let group_id: String?      // lead item id; the app opens Full coverage by story id
     let other_sources: Int?    // how many other outlets cover this story
 }
@@ -40,6 +40,7 @@ struct StoryItem: Identifiable {
     let outlet: String
     let date: Date?
     let image: UIImage?   // fixed square thumbnail, nil when missing or not a photo
+    let logo: UIImage?    // outlet logo, only fetched when there is no photo
     let others: Int       // other outlets covering this story
 }
 
@@ -81,10 +82,12 @@ private func fetchEntry() async -> SourceEntry? {
         let picks = top.stories.filter { seen.insert($0.outlet.lowercased()).inserted }.prefix(3)
         for (i, s) in picks.enumerated() {
             // Every story uses the same square thumbnail. The server returns 404 for
-            // anything that is not a photo (document scans), so those get the initial tile.
+            // anything that is not a photo (document scans). With no photo we use the
+            // outlet's logo if one is on file; with neither, the row has no picture.
             _ = i
             let img = await fetchImage(s.thumb)
-            items.append(StoryItem(id: s.group_id ?? s.id, headline: s.headline, outlet: s.outlet, date: parseDate(s.date), image: img, others: s.other_sources ?? 0))
+            let logo: UIImage? = img == nil ? await fetchImage(s.logo) : nil
+            items.append(StoryItem(id: s.group_id ?? s.id, headline: s.headline, outlet: s.outlet, date: parseDate(s.date), image: img, logo: logo, others: s.other_sources ?? 0))
         }
         return SourceEntry(
             date: Date(),
@@ -103,9 +106,9 @@ struct Provider: TimelineProvider {
     private let sample = SourceEntry(
         date: Date(), title: "Top Stories", subtitle: "Most covered today, one per source", empty: "",
         stories: [
-            StoryItem(id: "1", headline: "Spain election live: mass turnout in pivotal vote", outlet: "France 24", date: Date().addingTimeInterval(-3600), image: nil, others: 4),
-            StoryItem(id: "2", headline: "Israel: unity government talks", outlet: "DW English", date: Date().addingTimeInterval(-10800), image: nil, others: 4),
-            StoryItem(id: "3", headline: "Human rights groups sue ICE", outlet: "Daily Kos", date: Date().addingTimeInterval(-11000), image: nil, others: 4),
+            StoryItem(id: "1", headline: "Spain election live: mass turnout in pivotal vote", outlet: "France 24", date: Date().addingTimeInterval(-3600), image: nil, logo: nil, others: 4),
+            StoryItem(id: "2", headline: "Israel: unity government talks", outlet: "DW English", date: Date().addingTimeInterval(-10800), image: nil, logo: nil, others: 4),
+            StoryItem(id: "3", headline: "Human rights groups sue ICE", outlet: "Daily Kos", date: Date().addingTimeInterval(-11000), image: nil, logo: nil, others: 4),
         ])
 
     func placeholder(in context: Context) -> SourceEntry { sample }
@@ -173,7 +176,7 @@ private func shortAge(_ d: Date?, now: Date) -> String? {
 }
 
 // Metadata line: "Outlet · +N · 27m". Truncation order: drop "+N" first, then cut the
-// outlet name with an ellipsis. The time is never cut. Never a logo.
+// outlet name with an ellipsis. The time is never cut.
 struct SourceLine: View {
     let item: StoryItem
     let now: Date
@@ -207,8 +210,9 @@ struct SourceLine: View {
     }
 }
 
-// A real picture only. With no image nothing is drawn: no tile, no placeholder,
-// and the headline runs the full width of the row.
+// A real photo fills the square. With no photo, the outlet's logo sits centered with
+// padding on a paper tile (never stretched). With neither, nothing is drawn: no letter
+// tile, no placeholder, and the headline runs the full width of the row.
 struct Thumb: View {
     let item: StoryItem
     let size: CGFloat
@@ -217,6 +221,15 @@ struct Thumb: View {
             Image(uiImage: img).resizable().scaledToFill()
                 .frame(width: size, height: size)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
+        } else if let logo = item.logo {
+            ZStack {
+                Color.paper
+                Image(uiImage: logo).resizable().scaledToFit()
+                    .frame(width: size * 0.62, height: size * 0.62)
+            }
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.ink.opacity(0.12), lineWidth: 0.5))
         }
     }
 }
