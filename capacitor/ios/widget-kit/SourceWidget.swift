@@ -17,7 +17,9 @@ struct APIStory: Decodable {
     let date: String?
     let thumb: String?
     let hero: String?   // wide picture, used for the lead story
-    let logo: String?   // outlet logo (small square), when we have one
+    let logo: String?   // unused now: outlets are shown as plain text
+    let group_id: String?      // lead item id; the app opens Full coverage by story id
+    let other_sources: Int?    // how many other outlets cover this story
 }
 struct APILabels: Decodable {
     let title: String
@@ -37,8 +39,8 @@ struct StoryItem: Identifiable {
     let headline: String
     let outlet: String
     let date: Date?
-    let image: UIImage?   // lead story: the wide picture; others: the small square
-    let logo: UIImage?
+    let image: UIImage?   // fixed square thumbnail, nil when missing or not a photo
+    let others: Int       // other outlets covering this story
 }
 
 struct SourceEntry: TimelineEntry {
@@ -78,12 +80,11 @@ private func fetchEntry() async -> SourceEntry? {
         var seen = Set<String>()
         let picks = top.stories.filter { seen.insert($0.outlet.lowercased()).inserted }.prefix(3)
         for (i, s) in picks.enumerated() {
-            // The lead story gets the wide picture; the rest get the small square.
-            var img: UIImage? = nil
-            if i == 0 { img = await fetchImage(s.hero) }
-            if img == nil { img = await fetchImage(s.thumb) }
-            let logo = await fetchImage(s.logo)
-            items.append(StoryItem(id: s.id, headline: s.headline, outlet: s.outlet, date: parseDate(s.date), image: img, logo: logo))
+            // Every story uses the same square thumbnail. The server returns 404 for
+            // anything that is not a photo (document scans), so those get the initial tile.
+            _ = i
+            let img = await fetchImage(s.thumb)
+            items.append(StoryItem(id: s.group_id ?? s.id, headline: s.headline, outlet: s.outlet, date: parseDate(s.date), image: img, others: s.other_sources ?? 0))
         }
         return SourceEntry(
             date: Date(),
@@ -102,9 +103,9 @@ struct Provider: TimelineProvider {
     private let sample = SourceEntry(
         date: Date(), title: "Top Stories", subtitle: "Most covered today, one per source", empty: "",
         stories: [
-            StoryItem(id: "1", headline: "Spain election live: mass turnout in pivotal vote", outlet: "France 24", date: Date().addingTimeInterval(-3600), image: nil, logo: nil),
-            StoryItem(id: "2", headline: "Israel: unity government talks", outlet: "DW English", date: Date().addingTimeInterval(-10800), image: nil, logo: nil),
-            StoryItem(id: "3", headline: "Human rights groups sue ICE", outlet: "Daily Kos", date: Date().addingTimeInterval(-11000), image: nil, logo: nil),
+            StoryItem(id: "1", headline: "Spain election live: mass turnout in pivotal vote", outlet: "France 24", date: Date().addingTimeInterval(-3600), image: nil, others: 4),
+            StoryItem(id: "2", headline: "Israel: unity government talks", outlet: "DW English", date: Date().addingTimeInterval(-10800), image: nil, others: 4),
+            StoryItem(id: "3", headline: "Human rights groups sue ICE", outlet: "Daily Kos", date: Date().addingTimeInterval(-11000), image: nil, others: 4),
         ])
 
     func placeholder(in context: Context) -> SourceEntry { sample }
@@ -179,180 +180,151 @@ struct RuleLine: View {
     }
 }
 
-// Outlet icon (when we have one), outlet name and how old the story is.
+// Outlet as plain text, other sources, and how old the story is. Example:
+// "PBS News · +4 sources · 45m". Never a logo.
 struct SourceLine: View {
     let item: StoryItem
-    var onDark: Bool = false
     var body: some View {
-        HStack(spacing: 5) {
-            if let l = item.logo {
-                Image(uiImage: l).resizable().scaledToFill()
-                    .frame(width: 15, height: 15)
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
-            }
+        HStack(spacing: 4) {
             Text(item.outlet).fontWeight(.bold).lineLimit(1)
+            if item.others > 0 {
+                Text("·")
+                Text(item.others == 1 ? "+1 source" : "+\(item.others) sources").lineLimit(1)
+            }
             if let d = item.date {
                 Text("·")
                 Text(d, format: .relative(presentation: .numeric, unitsStyle: .abbreviated)).lineLimit(1)
             }
         }
         .font(.system(size: 11))
-        .foregroundColor(onDark ? Color.white.opacity(0.85) : Color.fg.opacity(0.6))
+        .foregroundColor(Color.fg.opacity(0.6))
     }
 }
 
-// A story picture, or nothing. No placeholder tile: a gray box looks broken.
-struct Picture: View {
+// A square thumbnail at a fixed size, or a paper tile with the outlet's initial.
+// Rows stay aligned whether or not a picture exists.
+struct Thumb: View {
     let item: StoryItem
-    var body: some View {
-        if let img = item.image {
-            Image(uiImage: img).resizable().scaledToFill()
-        } else if let l = item.logo {
-            ZStack {
-                Color.white
-                Image(uiImage: l).resizable().scaledToFit().padding(18)
-            }
-        } else {
-            EmptyView()
-        }
-    }
-    var hasPicture: Bool { item.image != nil || item.logo != nil }
-}
-
-private func leadURL(_ entry: SourceEntry) -> URL? {
-    if let s = entry.stories.first { return URL(string: "source://story?id=\(s.id)") }
-    return URL(string: "source://read?top=1")
-}
-
-struct SmallView: View {
-    let entry: SourceEntry
+    let size: CGFloat
     var body: some View {
         Group {
-            if let s = entry.stories.first {
-                if s.image != nil {
-                    // Picture behind the lead story, headline over a dark fade.
-                    ZStack(alignment: .bottomLeading) {
-                        Picture(item: s).frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
-                        LinearGradient(colors: [Color.black.opacity(0.0), Color.black.opacity(0.78)], startPoint: .center, endPoint: .bottom)
-                        VStack(alignment: .leading, spacing: 3) {
-                            SourceLine(item: s, onDark: true)
-                            Text(s.headline)
-                                .font(.system(size: 14, weight: .heavy))
-                                .foregroundColor(.white)
-                                .lineLimit(4)
-                                .minimumScaleFactor(0.85)
-                        }
-                        .padding(12)
-                    }
-                } else {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Wordmark()
-                        SourceLine(item: s)
-                        Text(s.headline)
-                            .font(.system(size: 15, weight: .heavy))
-                            .foregroundColor(.fg)
-                            .lineLimit(5)
-                            .minimumScaleFactor(0.85)
-                        Spacer(minLength: 0)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
+            if let img = item.image {
+                Image(uiImage: img).resizable().scaledToFill()
             } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    Wordmark()
-                    Text(entry.empty).font(.system(size: 12)).foregroundColor(Color.fg.opacity(0.7))
-                    Spacer(minLength: 0)
+                ZStack {
+                    Color.paper
+                    Text(String(item.outlet.trimmingCharacters(in: .whitespaces).prefix(1)).uppercased())
+                        .font(.system(size: size * 0.4, weight: .heavy))
+                        .foregroundColor(Color.ink.opacity(0.55))
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .widgetURL(leadURL(entry))
-        .sourceBackground()
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 }
 
-// Medium: one story, told big. Picture on the right, headline up to four lines.
+// "Top Stories" large on the left, small SOURCE! mark on the right.
+struct Header: View {
+    let size: CGFloat
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text("Top Stories")
+                .font(.system(size: size, weight: .heavy))
+                .foregroundColor(.fg)
+            Spacer(minLength: 8)
+            Wordmark(size: 11)
+        }
+    }
+}
+
+// One footer line: the rule and when the widget last updated.
+struct Footer: View {
+    let entry: SourceEntry
+    var body: some View {
+        HStack(spacing: 3) {
+            Text(entry.subtitle.isEmpty ? entry.title : entry.subtitle)
+            Text("·")
+            Text("Updated")
+            Text(entry.date, style: .time)
+        }
+        .font(.system(size: 10))
+        .foregroundColor(Color.fg.opacity(0.55))
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+    }
+}
+
+private func storyURL(_ s: StoryItem) -> URL {
+    URL(string: "source://story?id=\(s.id)") ?? URL(string: "source://read?top=1")!
+}
+
+// Medium: one story. Headline 18, square thumbnail 84 on the right.
 struct MediumView: View {
     let entry: SourceEntry
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Wordmark(size: 12)
-                Spacer(minLength: 0)
-            }
+        VStack(alignment: .leading, spacing: 8) {
+            Header(size: 20)
             if let s = entry.stories.first {
-                HStack(alignment: .top, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 5) {
-                        SourceLine(item: s)
-                        Text(s.headline)
-                            .font(.system(size: 17, weight: .heavy))
-                            .foregroundColor(.fg)
-                            .lineLimit(4)
-                            .minimumScaleFactor(0.85)
-                        Spacer(minLength: 0)
+                Link(destination: storyURL(s)) {
+                    HStack(alignment: .top, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            SourceLine(item: s)
+                            Text(s.headline)
+                                .font(.system(size: 18, weight: .heavy))
+                                .foregroundColor(.fg)
+                                .lineLimit(3)
+                            Spacer(minLength: 0)
+                        }
+                        Thumb(item: s, size: 84)
                     }
-                    if s.image != nil || s.logo != nil {
-                        Picture(item: s)
-                            .frame(width: 112)
-                            .frame(maxHeight: .infinity)
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
-                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                RuleLine(entry: entry)
+                Footer(entry: entry)
             } else {
                 Text(entry.empty).font(.system(size: 12)).foregroundColor(Color.fg.opacity(0.7))
                 Spacer(minLength: 0)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .widgetURL(leadURL(entry))
+        .widgetURL(URL(string: "source://read?top=1"))
         .sourceBackground()
     }
 }
 
-// Large: three stories, each with its source, a real headline and a picture.
+// Large: three stories. Lead headline 19 (3 lines) with an 88 thumbnail; rows 18 (2 lines) with 72.
 struct LargeView: View {
     let entry: SourceEntry
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Wordmark(size: 13)
-                Spacer(minLength: 8)
-                Text("Top Stories")
-                    .font(.system(size: 11, weight: .heavy))
-                    .foregroundColor(.signal)
-            }
+            Header(size: 22)
             if entry.stories.isEmpty {
                 Text(entry.empty).font(.system(size: 13)).foregroundColor(Color.fg.opacity(0.7))
                 Spacer(minLength: 0)
             } else {
                 ForEach(Array(entry.stories.prefix(3).enumerated()), id: \.element.id) { pair in
                     let s = pair.element
-                    Link(destination: URL(string: "source://story?id=\(s.id)") ?? URL(string: "source://read?top=1")!) {
+                    let lead = pair.offset == 0
+                    Link(destination: storyURL(s)) {
                         HStack(alignment: .top, spacing: 12) {
                             VStack(alignment: .leading, spacing: 4) {
                                 SourceLine(item: s)
                                 Text(s.headline)
-                                    .font(.system(size: 15, weight: .heavy))
+                                    .font(.system(size: lead ? 19 : 18, weight: .heavy))
                                     .foregroundColor(.fg)
-                                    .lineLimit(3)
-                                    .minimumScaleFactor(0.85)
+                                    .lineLimit(lead ? 3 : 2)
                                 Spacer(minLength: 0)
                             }
-                            if s.image != nil || s.logo != nil {
-                                Picture(item: s)
-                                    .frame(width: 88, height: 88)
-                                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                            }
+                            Thumb(item: s, size: lead ? 88 : 72)
                         }
-                        .frame(maxWidth: .infinity, minHeight: 88, alignment: .leading)
+                        .frame(maxWidth: .infinity, minHeight: lead ? 88 : 72, alignment: .leading)
                     }
                     if pair.offset < min(3, entry.stories.count) - 1 {
                         Divider().opacity(0.5)
                     }
                 }
                 Spacer(minLength: 0)
-                RuleLine(entry: entry)
+                Footer(entry: entry)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -401,7 +373,6 @@ struct SourceWidgetView: View {
     let entry: SourceEntry
     var body: some View {
         switch family {
-        case .systemSmall: SmallView(entry: entry)
         case .systemLarge: LargeView(entry: entry)
         case .accessoryRectangular: RectangularView(entry: entry)
         case .accessoryInline: InlineView(entry: entry)
@@ -425,6 +396,6 @@ struct SourceTopWidget: Widget {
         }
         .configurationDisplayName("Top Stories")
         .description("The day's top stories, one per source.")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryInline])
+        .supportedFamilies([.systemMedium, .systemLarge, .accessoryRectangular, .accessoryInline])
     }
 }

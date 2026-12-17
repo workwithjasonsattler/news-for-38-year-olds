@@ -93,8 +93,10 @@ export function buildWidgetTop(rows, { now = Date.now(), max = 5, defaultMutes =
     .filter(d => isClusterable(d) && new Date(d.date || 0).getTime() >= cutoff && !mutedBy(defaultMutes, d))
     .sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0) || (b.id > a.id ? 1 : -1))
     .slice(0, 400);
-  const shape = (d, also) => ({
+  const shape = (d, also, others) => ({
     id: String(d.id),
+    group_id: String(d.id), // the lead item's id; the app opens Full coverage by story id
+    other_sources: others || 0, // true count of other outlets covering this story (not capped)
     headline: String(d.headline || d.title || ""),
     outlet: String(d.outlet || d.source || "").trim(),
     also: also || [],
@@ -106,7 +108,8 @@ export function buildWidgetTop(rows, { now = Date.now(), max = 5, defaultMutes =
   const stories = res.clusters.slice(0, max).map(c => {
     const lead = c.items.slice().sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0))[0];
     const leadOutlet = String(lead.outlet || lead.source || "").trim();
-    return shape(lead, (c.outlets || []).filter(o => o && o !== leadOutlet).slice(0, 3));
+    const others = (c.outlets || []).filter(o => o && o !== leadOutlet);
+    return shape(lead, others.slice(0, 3), others.length);
   });
   if (stories.length) return { rule: WIDGET_RULE, fallback: false, stories };
   // Nothing grouped: fall back to the newest story from each of the newest outlets.
@@ -115,7 +118,7 @@ export function buildWidgetTop(rows, { now = Date.now(), max = 5, defaultMutes =
   for (const d of pool) {
     const o = String(d.outlet || d.source || "").trim();
     if (!o || seen.has(o)) continue;
-    seen.add(o); newest.push(shape(d, []));
+    seen.add(o); newest.push(shape(d, [], 0));
     if (newest.length >= max) break;
   }
   return { rule: WIDGET_FALLBACK_RULE, fallback: true, stories: newest };

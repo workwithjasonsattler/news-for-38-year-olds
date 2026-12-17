@@ -6184,6 +6184,17 @@ app.get("/api/widget/thumb/:id.jpg", async (req, res) => {
       if (len && len > WIDGET_THUMB_MAX_BYTES) return res.status(404).end();
       const raw = Buffer.from(await r.arrayBuffer());
       if (raw.length > WIDGET_THUMB_MAX_BYTES) return res.status(404).end();
+      // Not a photo? Tall, mostly-white page scans (court documents) get a 404 so
+      // the widget shows its outlet-initial tile instead.
+      try {
+        const meta = await sharp(raw, { failOn: "none" }).metadata();
+        const st = await sharp(raw, { failOn: "none" }).stats();
+        const mean = st.channels.slice(0, 3).reduce((a, c) => a + c.mean, 0) / Math.min(3, st.channels.length);
+        const sd = st.channels.slice(0, 3).reduce((a, c) => a + c.stdev, 0) / Math.min(3, st.channels.length);
+        const tall = meta.width && meta.height && meta.height / meta.width > 1.25;
+        const pale = mean > 225 && sd < 60;
+        if ((tall && mean > 200) || pale) return res.status(404).end();
+      } catch (_) {}
       buf = await sharp(raw, { failOn: "none" }).rotate()
         .resize(wide ? 720 : 300, wide ? 450 : 300, { fit: "cover", position: "attention" })
         .jpeg({ quality: wide ? 74 : 72, mozjpeg: true }).toBuffer();
