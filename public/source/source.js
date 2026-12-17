@@ -76,8 +76,18 @@
   // Capacitor App plugin listener registered in DOMContentLoaded,
   // below — see that block for why this only ever fires natively.
   // ---------------------------------------------------------------
-  // Links the iPhone widget opens: source://story?id=<id> shows that story's page,
+  // Links the iPhone widget opens: source://story?id=<id> opens that story in Full coverage (or its page),
   // source://read?top=1 (or ?unread=1) opens Read from the top. Anything else is ignored.
+  let pendingWidgetStory = null;
+  function consumePendingWidgetStory() {
+    const id = pendingWidgetStory;
+    if (!id || !lastAllShown || !lastAllShown.length) return;
+    pendingWidgetStory = null;
+    let sid = null;
+    topClusters.forEach((c, key) => { if (!sid && c.items.some(x => String(x.id) === id)) sid = key; });
+    if (sid) openFullCoverage(sid);
+    else location.assign(`/source/?story=${encodeURIComponent(id)}`);
+  }
   function handleSourceSchemeUrl(raw) {
     let u;
     try { u = new URL(raw); } catch (_) { return false; }
@@ -85,7 +95,15 @@
     const where = (u.hostname || u.pathname || "").replace(/\//g, "");
     if (where === "story") {
       const id = u.searchParams.get("id") || "";
-      if (/^[A-Za-z0-9_-]{1,64}$/.test(id)) location.assign(`/source/?story=${encodeURIComponent(id)}`);
+      if (/^[A-Za-z0-9_-]{1,64}$/.test(id)) {
+        // Open the whole story (Full coverage) when it is in a Top Stories group on Read;
+        // otherwise fall back to the story page. Waits for Read to load its stories.
+        pendingWidgetStory = id;
+        try { if (lensName()) toggleActiveSpray("all"); } catch (_) {}
+        try { switchTab("read"); window.scrollTo(0, 0); } catch (_) {}
+        setTimeout(() => { if (pendingWidgetStory === id) { pendingWidgetStory = null; location.assign(`/source/?story=${encodeURIComponent(id)}`); } }, 7000);
+        consumePendingWidgetStory();
+      }
       return true;
     }
     if (where === "read") {
@@ -3475,6 +3493,7 @@
     const dates = shown.map(d => new Date(d.date || 0).getTime()).filter(t => t > 0);
     readEndInfo = { n: shown.length, oldest: dates.length ? Math.min(...dates) : 0 };
     renderReadBodyCore(shown, trendingLinks);
+    if (pendingWidgetStory) setTimeout(consumePendingWidgetStory, 0);
     placeGetAppInline();
     maybeStoriesRow();
     maybeTipLine();
