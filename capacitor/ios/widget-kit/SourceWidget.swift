@@ -77,9 +77,9 @@ private func fetchEntry() async -> SourceEntry? {
         let top = try JSONDecoder().decode(APITop.self, from: data)
         var items: [StoryItem] = []
         // One story per source: take stories in Top Stories order and skip any whose
-        // source is already on the widget, until there are three.
+        // source is already on the widget, until there are four (extra-large shows four).
         var seen = Set<String>()
-        let picks = top.stories.filter { seen.insert($0.outlet.lowercased()).inserted }.prefix(3)
+        let picks = top.stories.filter { seen.insert($0.outlet.lowercased()).inserted }.prefix(4)
         for (i, s) in picks.enumerated() {
             // Every story uses the same square thumbnail. The server returns 404 for
             // anything that is not a photo (document scans). With no photo we use the
@@ -100,15 +100,41 @@ private func fetchEntry() async -> SourceEntry? {
     }
 }
 
+// Abstract sample art for the widget gallery: a soft gradient with a simple horizon and sun.
+private func sampleArt(_ i: Int) -> UIImage {
+    let palettes: [(UIColor, UIColor)] = [
+        (UIColor(red: 0.80, green: 0.77, blue: 0.67, alpha: 1), UIColor(red: 0.62, green: 0.58, blue: 0.47, alpha: 1)),
+        (UIColor(red: 0.72, green: 0.78, blue: 0.82, alpha: 1), UIColor(red: 0.50, green: 0.60, blue: 0.67, alpha: 1)),
+        (UIColor(red: 0.82, green: 0.74, blue: 0.68, alpha: 1), UIColor(red: 0.66, green: 0.52, blue: 0.45, alpha: 1)),
+        (UIColor(red: 0.73, green: 0.78, blue: 0.69, alpha: 1), UIColor(red: 0.52, green: 0.62, blue: 0.48, alpha: 1)),
+    ]
+    let pal = palettes[i % palettes.count]
+    let size = CGSize(width: 240, height: 240)
+    return UIGraphicsImageRenderer(size: size).image { ctx in
+        let c = ctx.cgContext
+        let colors = [pal.0.cgColor, pal.1.cgColor] as CFArray
+        if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
+            c.drawLinearGradient(g, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
+        }
+        UIColor.white.withAlphaComponent(0.35).setFill()
+        c.fillEllipse(in: CGRect(x: 138 - CGFloat(i) * 14, y: 52, width: 54, height: 54))
+        pal.1.withAlphaComponent(0.85).setFill()
+        c.fill(CGRect(x: 0, y: 160 + CGFloat(i % 2) * 14, width: size.width, height: 100))
+    }
+}
+
 // MARK: - Provider
 
 struct Provider: TimelineProvider {
+    // Gallery and placeholder preview. Plainly sample text, and art drawn in code (our own,
+    // no publisher photos, nothing to import into Xcode).
     private let sample = SourceEntry(
         date: Date(), title: "Top Stories", subtitle: "Most covered today, one per source", empty: "",
         stories: [
-            StoryItem(id: "1", headline: "Spain election live: mass turnout in pivotal vote", outlet: "France 24", date: Date().addingTimeInterval(-3600), image: nil, logo: nil, others: 4),
-            StoryItem(id: "2", headline: "Israel: unity government talks", outlet: "DW English", date: Date().addingTimeInterval(-10800), image: nil, logo: nil, others: 4),
-            StoryItem(id: "3", headline: "Human rights groups sue ICE", outlet: "Daily Kos", date: Date().addingTimeInterval(-11000), image: nil, logo: nil, others: 4),
+            StoryItem(id: "s1", headline: "Sample headline: city council votes to reopen the closed library branch after a two-year push by residents", outlet: "Example Gazette", date: Date().addingTimeInterval(-3600), image: sampleArt(0), logo: nil, others: 16),
+            StoryItem(id: "s2", headline: "Sample headline: state regulators approve a new rule on rural clinic funding", outlet: "Sample Public Radio", date: Date().addingTimeInterval(-18000), image: sampleArt(1), logo: nil, others: 5),
+            StoryItem(id: "s3", headline: "Sample headline: school board delays a vote on the new calendar as parents and teachers ask for more time", outlet: "Example Tribune", date: Date().addingTimeInterval(-14400), image: sampleArt(2), logo: nil, others: 3),
+            StoryItem(id: "s4", headline: "Sample headline: a small county newsroom adds a second reporter", outlet: "Sample Weekly", date: Date().addingTimeInterval(-7200), image: sampleArt(3), logo: nil, others: 2),
         ])
 
     func placeholder(in context: Context) -> SourceEntry { sample }
@@ -216,11 +242,12 @@ struct SourceLine: View {
 struct Thumb: View {
     let item: StoryItem
     let size: CGFloat
+    var radius: CGFloat = 12
     var body: some View {
         if let img = item.image {
             Image(uiImage: img).resizable().scaledToFill()
                 .frame(width: size, height: size)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .clipShape(RoundedRectangle(cornerRadius: radius))
         } else if let logo = item.logo {
             ZStack {
                 Color.paper
@@ -228,22 +255,23 @@ struct Thumb: View {
                     .frame(width: size * 0.62, height: size * 0.62)
             }
             .frame(width: size, height: size)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.ink.opacity(0.12), lineWidth: 0.5))
+            .clipShape(RoundedRectangle(cornerRadius: radius))
+            .overlay(RoundedRectangle(cornerRadius: radius).stroke(Color.ink.opacity(0.12), lineWidth: 0.5))
         }
     }
 }
 
-// "Top Stories" large on the left, small SOURCE! mark on the right.
+// "Top Stories" large in SOURCE! orange on the left (orange only because it is large text),
+// small ink SOURCE! mark on the right.
 struct Header: View {
     let size: CGFloat
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
             Text("Top Stories")
-                .font(.system(size: size, weight: .heavy))
-                .foregroundColor(.fg)
+                .font(.system(size: size, weight: .semibold))
+                .foregroundColor(.signal)
             Spacer(minLength: 8)
-            Wordmark(size: 11)
+            Wordmark(size: size >= 28 ? 13 : 11)
         }
     }
 }
@@ -277,12 +305,13 @@ private func storyURL(_ s: StoryItem) -> URL {
     URL(string: "source://story?id=\(s.id)") ?? URL(string: "source://read?top=1")!
 }
 
-// One story row: metadata line over a bold headline (up to 3 lines, no shrinking),
-// with a fixed square thumbnail on the right only when there is a real image.
+// One story row: metadata line over a medium-weight headline (not bold, no shrinking),
+// with a fixed square thumbnail on the right only when there is a real image or logo.
 struct StoryRow: View {
     let item: StoryItem
     let now: Date
     let headlineSize: CGFloat
+    let lines: Int
     let thumbSize: CGFloat
     var body: some View {
         Link(destination: storyURL(item)) {
@@ -290,9 +319,9 @@ struct StoryRow: View {
                 VStack(alignment: .leading, spacing: 4) {
                     SourceLine(item: item, now: now)
                     Text(item.headline)
-                        .font(.system(size: headlineSize, weight: .bold))
+                        .font(.system(size: headlineSize, weight: .medium))
                         .foregroundColor(.fg)
-                        .lineLimit(3)
+                        .lineLimit(lines)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -304,44 +333,27 @@ struct StoryRow: View {
     }
 }
 
-// Medium: one story, headline about 20 pt, thumbnail 96 when there is an image.
-struct MediumView: View {
+// One layout for every size, so medium, large and extra-large cannot drift apart.
+struct StackView: View {
     let entry: SourceEntry
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Header(size: 20)
-            if let s = entry.stories.first {
-                StoryRow(item: s, now: entry.date, headlineSize: 20, thumbSize: 96)
-                Spacer(minLength: 0)
-                Footer(entry: entry)
-            } else {
-                Text(entry.empty).font(.system(size: 12)).foregroundColor(Color.fg.opacity(0.7))
-                Spacer(minLength: 0)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .widgetURL(URL(string: "source://read?top=1"))
-        .sourceBackground()
-    }
-}
-
-// Large: three stories, headline 17.5 bold up to 3 lines, thumbnail 76, hairline dividers.
-struct LargeView: View {
-    let entry: SourceEntry
+    let count: Int
+    let headerSize: CGFloat
+    let headlineSize: CGFloat
+    let lines: Int
+    let thumbSize: CGFloat
+    let rowPad: CGFloat
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Header(size: 22).padding(.bottom, 2)
+            Header(size: headerSize).padding(.bottom, 4)
             if entry.stories.isEmpty {
                 Text(entry.empty).font(.system(size: 13)).foregroundColor(Color.fg.opacity(0.7))
                 Spacer(minLength: 0)
             } else {
-                let rows = Array(entry.stories.prefix(3))
+                let rows = Array(entry.stories.prefix(count))
                 ForEach(Array(rows.enumerated()), id: \.element.id) { pair in
-                    if pair.offset > 0 {
-                        Rectangle().fill(Color.fg.opacity(0.18)).frame(height: 0.5)
-                    }
-                    StoryRow(item: pair.element, now: entry.date, headlineSize: 17.5, thumbSize: 76)
-                        .padding(.vertical, 6)
+                    Rectangle().fill(Color.fg.opacity(0.18)).frame(height: 0.5)
+                    StoryRow(item: pair.element, now: entry.date, headlineSize: headlineSize, lines: lines, thumbSize: thumbSize)
+                        .padding(.vertical, rowPad)
                 }
                 Spacer(minLength: 0)
                 Footer(entry: entry)
@@ -350,6 +362,32 @@ struct LargeView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .widgetURL(URL(string: "source://read?top=1"))
         .sourceBackground()
+    }
+}
+
+// Extra-large (iOS 27+, a full Home Screen page): the primary design. Four stories,
+// 20 pt headlines up to 4 lines, 100 pt pictures.
+struct ExtraLargeView: View {
+    let entry: SourceEntry
+    var body: some View {
+        StackView(entry: entry, count: 4, headerSize: 30, headlineSize: 20, lines: 4, thumbSize: 100, rowPad: 6)
+    }
+}
+
+// Large: three stories, same rows at a smaller scale. Three-line headlines so the
+// third row is not clipped.
+struct LargeView: View {
+    let entry: SourceEntry
+    var body: some View {
+        StackView(entry: entry, count: 3, headerSize: 24, headlineSize: 17, lines: 3, thumbSize: 76, rowPad: 4)
+    }
+}
+
+// Medium: one story.
+struct MediumView: View {
+    let entry: SourceEntry
+    var body: some View {
+        StackView(entry: entry, count: 1, headerSize: 22, headlineSize: 17, lines: 3, thumbSize: 72, rowPad: 4)
     }
 }
 
@@ -396,7 +434,13 @@ struct SourceWidgetView: View {
         case .systemLarge: LargeView(entry: entry)
         case .accessoryRectangular: RectangularView(entry: entry)
         case .accessoryInline: InlineView(entry: entry)
-        default: MediumView(entry: entry)
+        default:
+            // Needs the Xcode 27 SDK. Older phones keep large and medium.
+            if #available(iOS 27.0, *), family == .systemExtraLargePortrait {
+                ExtraLargeView(entry: entry)
+            } else {
+                MediumView(entry: entry)
+            }
         }
     }
 }
@@ -408,6 +452,13 @@ struct SourceWidgetBundle: WidgetBundle {
     var body: some Widget { SourceTopWidget() }
 }
 
+// Extra-large first on iOS 27+; medium, large and the Lock Screen sizes everywhere.
+private func widgetFamilies() -> [WidgetFamily] {
+    var f: [WidgetFamily] = [.systemMedium, .systemLarge, .accessoryRectangular, .accessoryInline]
+    if #available(iOS 27.0, *) { f.insert(.systemExtraLargePortrait, at: 0) }
+    return f
+}
+
 struct SourceTopWidget: Widget {
     let kind = "SourceTopWidget"
     var body: some WidgetConfiguration {
@@ -416,6 +467,6 @@ struct SourceTopWidget: Widget {
         }
         .configurationDisplayName("Top Stories")
         .description("The day's top stories, one per source.")
-        .supportedFamilies([.systemMedium, .systemLarge, .accessoryRectangular, .accessoryInline])
+        .supportedFamilies(widgetFamilies())
     }
 }
