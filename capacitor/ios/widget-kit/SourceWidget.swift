@@ -435,12 +435,17 @@ struct SourceWidgetView: View {
         case .accessoryRectangular: RectangularView(entry: entry)
         case .accessoryInline: InlineView(entry: entry)
         default:
-            // Needs the Xcode 27 SDK. Older phones keep large and medium.
+            // Extra-large needs the Xcode 27 SDK. It is behind the XL27 build flag so the
+            // widget still builds on older Xcode. Older phones keep large and medium.
+            #if XL27
             if #available(iOS 27.0, *), family == .systemExtraLargePortrait {
                 ExtraLargeView(entry: entry)
             } else {
                 MediumView(entry: entry)
             }
+            #else
+            MediumView(entry: entry)
+            #endif
         }
     }
 }
@@ -455,7 +460,9 @@ struct SourceWidgetBundle: WidgetBundle {
 // Extra-large first on iOS 27+; medium, large and the Lock Screen sizes everywhere.
 private func widgetFamilies() -> [WidgetFamily] {
     var f: [WidgetFamily] = [.systemMedium, .systemLarge, .accessoryRectangular, .accessoryInline]
+    #if XL27
     if #available(iOS 27.0, *) { f.insert(.systemExtraLargePortrait, at: 0) }
+    #endif
     return f
 }
 
