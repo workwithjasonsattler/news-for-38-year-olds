@@ -6103,6 +6103,19 @@ function widgetBase(req) {
     ? `${req.protocol}://${req.get("host")}`
     : SITE_URL;
 }
+// URL-level picture rules for the widget: reject logos, app icons, favicons, placeholders,
+// and anything from Google's own image hosts (the Google News icon).
+const WIDGET_BLOCK_HOSTS = /(^|\.)(news\.google\.com|gstatic\.com|googleusercontent\.com|google\.com|rss\.app|feedburner\.com)$/i;
+const WIDGET_BLOCK_PATH = /(^|[\/_\-.])(logo|logos|favicon|favicons|apple-touch-icon|app-icon|icon|icons|placeholder|sprite|avatar|spacer|pixel|blank)([\/_\-.0-9]|$)/i;
+function widgetPictureOk(url) {
+  if (!/^https?:\/\//i.test(url || "")) return false;
+  try {
+    const u = new URL(url);
+    if (WIDGET_BLOCK_HOSTS.test(u.hostname)) return false;
+    if (WIDGET_BLOCK_PATH.test(u.pathname)) return false;
+    return true;
+  } catch (_) { return false; }
+}
 app.get("/api/widget/top", async (req, res) => {
   const ip = String(req.headers["x-forwarded-for"] || req.ip || "unknown").split(",")[0].trim();
   if (!widgetRateOk(ip)) return res.status(429).json({ error: "Slow down a moment, then try again." });
@@ -6110,33 +6123,29 @@ app.get("/api/widget/top", async (req, res) => {
     if (!widgetTopCache || Date.now() - widgetTopCache.ts > WIDGET_CACHE_TTL_MS) {
       const rows = await getWireBaseRows();
       const top = buildWidgetTop(rows, { defaultMutes: SERVER_DEFAULT_MUTES });
-      // Every story that has a picture gets a small thumbnail, served from this
-      // server (resized, cached) so outlets never see a reader's IP address.
+      // Every story that has a REAL picture gets a thumbnail, served from this server
+      // (resized, cached) so outlets never see a reader's IP address. A logo, app icon or
+      // the Google News icon must never stand in for a story picture, and neither may one
+      // image repeated across rows. No picture means no tile (the widget draws nothing).
       const imageById = new Map();
-      // Outlets that have a logo on file, so the widget can show a logo instead of
-      // plain gray text (and instead of an initials tile when a story has no picture).
-      let logoSet = new Set();
-      try {
-        const lr = await dbAll(`SELECT outlet FROM outlet_logos WHERE png IS NOT NULL`);
-        logoSet = new Set(lr.map((r) => r.outlet));
-      } catch (_) {}
+      const imgCount = new Map();
+      for (const s of top.stories) { if (s.image) imgCount.set(s.image, (imgCount.get(s.image) || 0) + 1); }
       const stories = top.stories.map((s) => {
         const { image, ...rest } = s;
-        const ok = /^https?:\/\//i.test(image || "");
+        const ok = widgetPictureOk(image) && (imgCount.get(image) || 0) < 3;
         if (ok) imageById.set(s.id, image);
         const idq = encodeURIComponent(s.id);
         return {
           ...rest,
-          thumb: ok ? `/api/widget/thumb/${idq}.jpg` : null,          // small square
-          hero: ok ? `/api/widget/thumb/${idq}.jpg?s=wide` : null,    // wide picture for the big layouts
-          logo: logoSet.has(s.outlet) ? `/api/logo?o=${encodeURIComponent(s.outlet)}` : null,
+          thumb: ok ? `/api/widget/thumb/${idq}.jpg` : null,          // square picture
+          hero: ok ? `/api/widget/thumb/${idq}.jpg?s=wide` : null,    // wide picture (unused by the widget today)
         };
       });
       widgetTopCache = { ts: Date.now(), body: { updated: new Date().toISOString(), rule: top.rule, fallback: top.fallback, labels: WIDGET_LABELS, stories }, imageById };
     }
     const base = widgetBase(req);
     const n = Math.min(5, Math.max(1, parseInt(req.query.n, 10) || 3));
-    const body = { ...widgetTopCache.body, stories: widgetTopCache.body.stories.slice(0, n).map(s => ({ ...s, thumb: s.thumb ? base + s.thumb : null, hero: s.hero ? base + s.hero : null, logo: s.logo ? base + s.logo : null })) };
+    const body = { ...widgetTopCache.body, stories: widgetTopCache.body.stories.slice(0, n).map(s => ({ ...s, thumb: s.thumb ? base + s.thumb : null, hero: s.hero ? base + s.hero : null })) };
     res.set("Cache-Control", "public, max-age=300");
     res.json(body);
   } catch (e) {
@@ -6165,7 +6174,7 @@ app.get("/api/widget/count", async (req, res) => {
 
 // A small square picture for a widget story. Only serves the picture of
 // a story that is in the current widget list (never an arbitrary URL), fetched
-// through the SSRF guard, capped in size, resized to 300px, cached.
+// through the SSRF guard, capped in size, resized to 400px, cached.
 app.get("/api/widget/thumb/:id.jpg", async (req, res) => {
   const ip = String(req.headers["x-forwarded-for"] || req.ip || "unknown").split(",")[0].trim();
   if (!widgetRateOk(ip)) return res.status(429).end();
@@ -6194,9 +6203,13 @@ app.get("/api/widget/thumb/:id.jpg", async (req, res) => {
         const tall = meta.width && meta.height && meta.height / meta.width > 1.25;
         const pale = mean > 225 && sd < 60;
         if ((tall && mean > 200) || pale) return res.status(404).end();
+        // Too small to look sharp at 100 pt, or a banner / skinny strip: no picture.
+        if (!meta.width || !meta.height || meta.width < 300 || meta.height < 300) return res.status(404).end();
+        const ratio = meta.width / meta.height;
+        if (ratio > 2.2 || ratio < 0.45) return res.status(404).end();
       } catch (_) {}
       buf = await sharp(raw, { failOn: "none" }).rotate()
-        .resize(wide ? 720 : 300, wide ? 450 : 300, { fit: "cover", position: "attention" })
+        .resize(wide ? 720 : 400, wide ? 450 : 400, { fit: "cover", position: "north" }) // centered sideways, biased to the top (faces)
         .jpeg({ quality: wide ? 74 : 72, mozjpeg: true }).toBuffer();
       if (WIDGET_THUMB_CACHE.size >= WIDGET_THUMB_MAX) WIDGET_THUMB_CACHE.clear();
       WIDGET_THUMB_CACHE.set(ckey, { ts: Date.now(), buf });

@@ -17,7 +17,6 @@ struct APIStory: Decodable {
     let date: String?
     let thumb: String?
     let hero: String?   // wide picture, used for the lead story
-    let logo: String?   // outlet logo, used only when a story has no photo
     let group_id: String?      // lead item id; the app opens Full coverage by story id
     let other_sources: Int?    // how many other outlets cover this story
 }
@@ -40,7 +39,6 @@ struct StoryItem: Identifiable {
     let outlet: String
     let date: Date?
     let image: UIImage?   // fixed square thumbnail, nil when missing or not a photo
-    let logo: UIImage?    // outlet logo, only fetched when there is no photo
     let others: Int       // other outlets covering this story
 }
 
@@ -81,13 +79,12 @@ private func fetchEntry() async -> SourceEntry? {
         var seen = Set<String>()
         let picks = top.stories.filter { seen.insert($0.outlet.lowercased()).inserted }.prefix(4)
         for (i, s) in picks.enumerated() {
-            // Every story uses the same square thumbnail. The server returns 404 for
-            // anything that is not a photo (document scans). With no photo we use the
-            // outlet's logo if one is on file; with neither, the row has no picture.
+            // The server decides if a story gets a picture (it rejects logos, app icons,
+            // tiny or banner images). A missing picture means the row has none: no logo,
+            // no tile, no placeholder.
             _ = i
             let img = await fetchImage(s.thumb)
-            let logo: UIImage? = img == nil ? await fetchImage(s.logo) : nil
-            items.append(StoryItem(id: s.group_id ?? s.id, headline: s.headline, outlet: s.outlet, date: parseDate(s.date), image: img, logo: logo, others: s.other_sources ?? 0))
+            items.append(StoryItem(id: s.group_id ?? s.id, headline: s.headline, outlet: s.outlet, date: parseDate(s.date), image: img, others: s.other_sources ?? 0))
         }
         return SourceEntry(
             date: Date(),
@@ -131,10 +128,10 @@ struct Provider: TimelineProvider {
     private let sample = SourceEntry(
         date: Date(), title: "Top Stories", subtitle: "Most covered today, one per source", empty: "",
         stories: [
-            StoryItem(id: "s1", headline: "Sample headline: city council votes to reopen the closed library branch after a two-year push by residents", outlet: "Example Gazette", date: Date().addingTimeInterval(-3600), image: sampleArt(0), logo: nil, others: 16),
-            StoryItem(id: "s2", headline: "Sample headline: state regulators approve a new rule on rural clinic funding", outlet: "Sample Public Radio", date: Date().addingTimeInterval(-18000), image: sampleArt(1), logo: nil, others: 5),
-            StoryItem(id: "s3", headline: "Sample headline: school board delays a vote on the new calendar as parents and teachers ask for more time", outlet: "Example Tribune", date: Date().addingTimeInterval(-14400), image: sampleArt(2), logo: nil, others: 3),
-            StoryItem(id: "s4", headline: "Sample headline: a small county newsroom adds a second reporter", outlet: "Sample Weekly", date: Date().addingTimeInterval(-7200), image: sampleArt(3), logo: nil, others: 2),
+            StoryItem(id: "s1", headline: "Sample headline: city council votes to reopen the closed library branch after a two-year push by residents and a last-minute budget fix", outlet: "Example Gazette", date: Date().addingTimeInterval(-3600), image: sampleArt(0), others: 16),
+            StoryItem(id: "s2", headline: "Sample headline: state regulators approve a new rule on rural clinic funding, and clinics in three counties say they can keep their doors open", outlet: "Sample Public Radio", date: Date().addingTimeInterval(-18000), image: sampleArt(1), others: 5),
+            StoryItem(id: "s3", headline: "Sample headline: school board delays a vote on the new calendar as parents and teachers ask for more time to review the plan", outlet: "Example Tribune", date: Date().addingTimeInterval(-14400), image: sampleArt(2), others: 3),
+            StoryItem(id: "s4", headline: "Sample headline: a small county newsroom adds a second reporter", outlet: "Sample Weekly", date: Date().addingTimeInterval(-7200), image: sampleArt(3), others: 2),
         ])
 
     func placeholder(in context: Context) -> SourceEntry { sample }
@@ -161,15 +158,13 @@ struct Provider: TimelineProvider {
 // MARK: - Look
 
 private extension Color {
-    static let ink = Color(red: 0.078, green: 0.086, blue: 0.106)
-    static let paper = Color(red: 0.953, green: 0.941, blue: 0.910)
-    static let signal = Color(red: 1.0, green: 0.243, blue: 0.114)
-    static let bg = Color(UIColor { $0.userInterfaceStyle == .dark
-        ? UIColor(red: 0.078, green: 0.086, blue: 0.106, alpha: 1)
-        : UIColor(red: 0.953, green: 0.941, blue: 0.910, alpha: 1) })
-    static let fg = Color(UIColor { $0.userInterfaceStyle == .dark
-        ? UIColor(red: 0.953, green: 0.941, blue: 0.910, alpha: 1)
-        : UIColor(red: 0.078, green: 0.086, blue: 0.106, alpha: 1) })
+    static let ink = Color(red: 0.078, green: 0.086, blue: 0.106)        // #14161B
+    static let inkSoft = Color(red: 0.333, green: 0.341, blue: 0.369)     // #55575E
+    static let paper = Color(red: 0.953, green: 0.941, blue: 0.910)       // #F3F0E8
+    static let signal = Color(red: 1.0, green: 0.243, blue: 0.114)        // #FF3E1D
+    // The widget keeps its paper background and ink text in light and dark mode.
+    static let bg = Color.paper
+    static let fg = Color.ink
 }
 
 private extension View {
@@ -192,7 +187,7 @@ struct Wordmark: View {
     }
 }
 
-// Shortest possible age: 27m, 2h, 1d. No "ago", no "min.".
+// Shortest possible age: 52m, 3h, 1d. No "ago", no "min.".
 private func shortAge(_ d: Date?, now: Date) -> String? {
     guard let d = d else { return nil }
     let secs = max(0, now.timeIntervalSince(d))
@@ -201,11 +196,45 @@ private func shortAge(_ d: Date?, now: Date) -> String? {
     return "\(Int(secs / 86400))d"
 }
 
-// Metadata line: "Outlet · +N · 27m". Truncation order: drop "+N" first, then cut the
+// For VoiceOver: "52 minutes ago".
+private func spokenAge(_ d: Date?, now: Date) -> String {
+    guard let d = d else { return "" }
+    let secs = max(0, now.timeIntervalSince(d))
+    if secs < 3600 { let n = max(1, Int(secs / 60)); return "\(n) minute\(n == 1 ? "" : "s") ago" }
+    if secs < 86400 { let n = Int(secs / 3600); return "\(n) hour\(n == 1 ? "" : "s") ago" }
+    let n = Int(secs / 86400); return "\(n) day\(n == 1 ? "" : "s") ago"
+}
+
+// MARK: - Sizes (from the comps; the comps win over any number in the spec)
+
+struct Metrics {
+    let rows: Int            // most stories this size shows
+    let title: CGFloat       // "Top Stories" in orange
+    let mark: CGFloat        // SOURCE! at the right
+    let headline: CGFloat    // medium weight, never bold, never shrunk
+    let meta: CGFloat        // outlet line
+    let thumb: CGFloat       // square picture, 0 = none on this size
+    let rowPad: CGFloat      // space above and below each row
+    let footer: CGFloat
+    let twoLineFooter: Bool
+    let dividers: Bool
+    // The system adds about 16 pt of margin. The comps are tighter, so pull in by these amounts.
+    let pullTop: CGFloat
+    let pullBottom: CGFloat
+    let pullSide: CGFloat
+
+    static let extraLarge = Metrics(rows: 4, title: 30, mark: 13, headline: 18, meta: 12, thumb: 100, rowPad: 10, footer: 11, twoLineFooter: false, dividers: true, pullTop: 2, pullBottom: 4, pullSide: 0)
+    static let large      = Metrics(rows: 2, title: 26, mark: 13, headline: 18, meta: 12, thumb: 96,  rowPad: 10, footer: 11, twoLineFooter: false, dividers: true, pullTop: 4, pullBottom: 6, pullSide: 0)
+    static let medium     = Metrics(rows: 1, title: 14, mark: 11, headline: 17, meta: 12, thumb: 76,  rowPad: 3,  footer: 10, twoLineFooter: false, dividers: true, pullTop: 6, pullBottom: 8, pullSide: 0)
+    static let small      = Metrics(rows: 1, title: 14, mark: 10, headline: 14, meta: 11, thumb: 0,   rowPad: 0,  footer: 10, twoLineFooter: true,  dividers: false, pullTop: 4, pullBottom: 6, pullSide: 4)
+}
+
+// Metadata line: "Outlet · +N · 52m". Truncation order: drop "+N" first, then cut the
 // outlet name with an ellipsis. The time is never cut.
 struct SourceLine: View {
     let item: StoryItem
     let now: Date
+    let size: CGFloat
     private var age: String? { shortAge(item.date, now: now) }
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -213,16 +242,16 @@ struct SourceLine: View {
             line(showOthers: false, cutName: false)
             line(showOthers: false, cutName: true)
         }
-        .font(.system(size: 12))
-        .foregroundColor(Color.fg.opacity(0.6))
+        .font(.system(size: size))
+        .foregroundColor(Color.inkSoft)
     }
     @ViewBuilder
     private func line(showOthers: Bool, cutName: Bool) -> some View {
         HStack(spacing: 4) {
             if cutName {
-                Text(item.outlet).fontWeight(.bold).lineLimit(1).truncationMode(.tail)
+                Text(item.outlet).lineLimit(1).truncationMode(.tail)
             } else {
-                Text(item.outlet).fontWeight(.bold).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                Text(item.outlet).lineLimit(1).fixedSize(horizontal: true, vertical: false)
             }
             if showOthers && item.others > 0 {
                 Text("·").fixedSize()
@@ -236,68 +265,66 @@ struct SourceLine: View {
     }
 }
 
-// A real photo fills the square. With no photo, the outlet's logo sits centered with
-// padding on a paper tile (never stretched). With neither, nothing is drawn: no letter
-// tile, no placeholder, and the headline runs the full width of the row.
+// A real picture only. No picture means nothing is drawn: no tile, no logo, no letter,
+// and the headline runs the full width of the row.
 struct Thumb: View {
     let item: StoryItem
     let size: CGFloat
-    var radius: CGFloat = 12
     var body: some View {
-        if let img = item.image {
+        if size > 0, let img = item.image {
             Image(uiImage: img).resizable().scaledToFill()
                 .frame(width: size, height: size)
-                .clipShape(RoundedRectangle(cornerRadius: radius))
-        } else if let logo = item.logo {
-            ZStack {
-                Color.paper
-                Image(uiImage: logo).resizable().scaledToFit()
-                    .frame(width: size * 0.62, height: size * 0.62)
-            }
-            .frame(width: size, height: size)
-            .clipShape(RoundedRectangle(cornerRadius: radius))
-            .overlay(RoundedRectangle(cornerRadius: radius).stroke(Color.ink.opacity(0.12), lineWidth: 0.5))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .accessibilityHidden(true)
         }
     }
 }
 
-// "Top Stories" large in SOURCE! orange on the left (orange only because it is large text),
-// small ink SOURCE! mark on the right.
+// "Top Stories" in orange (large text only), small SOURCE! mark with the orange ! at right.
 struct Header: View {
-    let size: CGFloat
+    let title: String
+    let m: Metrics
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text("Top Stories")
-                .font(.system(size: size, weight: .semibold))
+            Text(title)
+                .font(.system(size: m.title, weight: .semibold))
                 .foregroundColor(.signal)
+                .lineLimit(1)
             Spacer(minLength: 8)
-            Wordmark(size: size >= 28 ? 13 : 11)
+            Wordmark(size: m.mark)
         }
+        .padding(.bottom, m.title >= 26 ? 8 : 2)
     }
 }
 
-// One footer line, 11 pt, never wraps. If the full rule does not fit it shortens to
-// "Most covered today, one per source · Updated 3:12 PM" and cuts nothing else.
+// One footer line, secondary ink, never wraps. If the rule does not fit it shortens to
+// "Most covered today, one per source · Updated 1:52 PM". Small uses two short lines.
 struct Footer: View {
     let entry: SourceEntry
+    let m: Metrics
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 3) {
-                Text(entry.subtitle.isEmpty ? entry.title : entry.subtitle).lineLimit(1).fixedSize()
-                Text("·")
-                Text("Updated")
-                Text(entry.date, style: .time)
-            }
-            HStack(spacing: 3) {
-                Text("Most covered today, one per source").lineLimit(1).fixedSize()
-                Text("·")
-                Text("Updated")
-                Text(entry.date, style: .time)
+        Group {
+            if m.twoLineFooter {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Most covered today").lineLimit(1)
+                    HStack(spacing: 3) { Text("Updated"); Text(entry.date, style: .time) }.lineLimit(1)
+                }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 3) {
+                        Text(entry.subtitle.isEmpty ? entry.title : entry.subtitle).lineLimit(1).fixedSize()
+                        Text("·"); Text("Updated"); Text(entry.date, style: .time)
+                    }
+                    HStack(spacing: 3) {
+                        Text("Most covered today, one per source").lineLimit(1).fixedSize()
+                        Text("·"); Text("Updated"); Text(entry.date, style: .time)
+                    }
+                }
+                .lineLimit(1)
             }
         }
-        .font(.system(size: 11))
-        .foregroundColor(Color.fg.opacity(0.55))
-        .lineLimit(1)
+        .font(.system(size: m.footer))
+        .foregroundColor(Color.inkSoft)
     }
 }
 
@@ -305,124 +332,99 @@ private func storyURL(_ s: StoryItem) -> URL {
     URL(string: "source://story?id=\(s.id)") ?? URL(string: "source://read?top=1")!
 }
 
-// One story row: metadata line over a medium-weight headline (not bold, no shrinking),
-// with a fixed square thumbnail on the right only when there is a real image or logo.
+// One story row: outlet line over a medium-weight headline, picture on the right only
+// when there is a real one. VoiceOver reads the whole row as one item.
 struct StoryRow: View {
     let item: StoryItem
     let now: Date
-    let headlineSize: CGFloat
+    let m: Metrics
     let lines: Int
-    let thumbSize: CGFloat
+    private var label: String {
+        var parts = [item.outlet]
+        if item.others > 0 { parts.append("plus \(item.others) source\(item.others == 1 ? "" : "s")") }
+        let age = spokenAge(item.date, now: now)
+        if !age.isEmpty { parts.append(age) }
+        return parts.joined(separator: ", ") + ". " + item.headline
+    }
     var body: some View {
         Link(destination: storyURL(item)) {
             HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    SourceLine(item: item, now: now)
+                VStack(alignment: .leading, spacing: 2) {
+                    SourceLine(item: item, now: now, size: m.meta)
                     Text(item.headline)
-                        .font(.system(size: headlineSize, weight: .medium))
-                        .foregroundColor(.fg)
+                        .font(.system(size: m.headline, weight: .medium))
+                        .foregroundColor(.ink)
                         .lineLimit(lines)
                         .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Thumb(item: item, size: thumbSize)
+                Thumb(item: item, size: m.thumb)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
     }
 }
 
-// One layout for every size, so medium, large and extra-large cannot drift apart.
-struct StackView: View {
+// One layout for every size. It offers several versions (most rows at 4 lines first, then
+// fewer rows, then fewer lines) and SwiftUI uses the first that fits, so a row is never
+// cut off: it shows fewer rows instead.
+struct WidgetBody: View {
     let entry: SourceEntry
-    let count: Int
-    let headerSize: CGFloat
-    let headlineSize: CGFloat
-    let lines: Int
-    let thumbSize: CGFloat
-    let rowPad: CGFloat
-    var body: some View {
+    let m: Metrics
+
+    @ViewBuilder
+    private func version(rows: Int, lines: Int) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Header(size: headerSize).padding(.bottom, 4)
+            Header(title: entry.title, m: m)
             if entry.stories.isEmpty {
-                Text(entry.empty).font(.system(size: 13)).foregroundColor(Color.fg.opacity(0.7))
-                Spacer(minLength: 0)
+                Text(entry.empty).font(.system(size: 13)).foregroundColor(Color.inkSoft)
             } else {
-                let rows = Array(entry.stories.prefix(count))
-                ForEach(Array(rows.enumerated()), id: \.element.id) { pair in
-                    Rectangle().fill(Color.fg.opacity(0.18)).frame(height: 0.5)
-                    StoryRow(item: pair.element, now: entry.date, headlineSize: headlineSize, lines: lines, thumbSize: thumbSize)
-                        .padding(.vertical, rowPad)
+                ForEach(Array(entry.stories.prefix(rows).enumerated()), id: \.element.id) { pair in
+                    if m.dividers { Rectangle().fill(Color.ink.opacity(0.2)).frame(height: 0.5) }
+                    StoryRow(item: pair.element, now: entry.date, m: m, lines: lines)
+                        .padding(.vertical, m.rowPad)
                 }
-                Spacer(minLength: 0)
-                Footer(entry: entry)
+            }
+            Spacer(minLength: 0)
+            Footer(entry: entry, m: m).padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    var body: some View {
+        // Each size lists its versions explicitly (no `if` inside ViewThatFits, which would
+        // make SwiftUI treat them as one child).
+        Group {
+            switch m.rows {
+            case 4:
+                ViewThatFits(in: .vertical) {
+                    version(rows: 4, lines: 4)
+                    version(rows: 3, lines: 4)
+                    version(rows: 2, lines: 4)
+                    version(rows: 1, lines: 4)
+                    version(rows: 1, lines: 3)
+                    version(rows: 1, lines: 2)
+                }
+            case 2:
+                ViewThatFits(in: .vertical) {
+                    version(rows: 2, lines: 4)
+                    version(rows: 1, lines: 4)
+                    version(rows: 1, lines: 3)
+                    version(rows: 1, lines: 2)
+                }
+            default:
+                ViewThatFits(in: .vertical) {
+                    version(rows: 1, lines: 4)
+                    version(rows: 1, lines: 3)
+                    version(rows: 1, lines: 2)
+                }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(EdgeInsets(top: -m.pullTop, leading: -m.pullSide, bottom: -m.pullBottom, trailing: -m.pullSide))
         .widgetURL(URL(string: "source://read?top=1"))
         .sourceBackground()
-    }
-}
-
-// Extra-large (iOS 27+, a full Home Screen page): the primary design. Four stories,
-// 20 pt headlines up to 4 lines, 100 pt pictures.
-struct ExtraLargeView: View {
-    let entry: SourceEntry
-    var body: some View {
-        StackView(entry: entry, count: 4, headerSize: 30, headlineSize: 20, lines: 4, thumbSize: 100, rowPad: 6)
-    }
-}
-
-// Large: three stories, same rows at a smaller scale. Three-line headlines so the
-// third row is not clipped.
-struct LargeView: View {
-    let entry: SourceEntry
-    var body: some View {
-        StackView(entry: entry, count: 3, headerSize: 24, headlineSize: 17, lines: 3, thumbSize: 76, rowPad: 4)
-    }
-}
-
-// Medium: one story.
-struct MediumView: View {
-    let entry: SourceEntry
-    var body: some View {
-        StackView(entry: entry, count: 1, headerSize: 22, headlineSize: 17, lines: 3, thumbSize: 72, rowPad: 4)
-    }
-}
-
-struct RectangularView: View {
-    let entry: SourceEntry
-    var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(entry.title).font(.system(size: 10, weight: .heavy))
-            if let s = entry.stories.first {
-                Text(s.headline).font(.system(size: 12, weight: .semibold)).lineLimit(2)
-                Text(s.outlet).font(.system(size: 10)).opacity(0.7).lineLimit(1)
-            } else {
-                Text(entry.empty).font(.system(size: 11)).lineLimit(2)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .widgetURL(URL(string: "source://read?top=1"))
-        .sourceAccessoryBackground()
-    }
-}
-
-struct InlineView: View {
-    let entry: SourceEntry
-    var body: some View {
-        if let s = entry.stories.first {
-            Text("\(s.headline) · \(s.outlet)").widgetURL(URL(string: "source://read?top=1"))
-        } else {
-            Text("SOURCE! Top Stories").widgetURL(URL(string: "source://read?top=1"))
-        }
-    }
-}
-
-private extension View {
-    @ViewBuilder func sourceAccessoryBackground() -> some View {
-        if #available(iOS 17.0, *) { self.containerBackground(for: .widget) { Color.clear } } else { self }
     }
 }
 
@@ -431,20 +433,20 @@ struct SourceWidgetView: View {
     let entry: SourceEntry
     var body: some View {
         switch family {
-        case .systemLarge: LargeView(entry: entry)
-        case .accessoryRectangular: RectangularView(entry: entry)
-        case .accessoryInline: InlineView(entry: entry)
+        case .systemSmall: WidgetBody(entry: entry, m: .small)
+        case .systemMedium: WidgetBody(entry: entry, m: .medium)
+        case .systemLarge: WidgetBody(entry: entry, m: .large)
         default:
             // Extra-large needs the Xcode 27 SDK. It is behind the XL27 build flag so the
-            // widget still builds on older Xcode. Older phones keep large and medium.
+            // widget still builds on older Xcode. Older phones keep small, medium and large.
             #if XL27
             if #available(iOS 27.0, *), family == .systemExtraLargePortrait {
-                ExtraLargeView(entry: entry)
+                WidgetBody(entry: entry, m: .extraLarge)
             } else {
-                MediumView(entry: entry)
+                WidgetBody(entry: entry, m: .medium)
             }
             #else
-            MediumView(entry: entry)
+            WidgetBody(entry: entry, m: .medium)
             #endif
         }
     }
@@ -457,11 +459,11 @@ struct SourceWidgetBundle: WidgetBundle {
     var body: some Widget { SourceTopWidget() }
 }
 
-// Extra-large first on iOS 27+; medium, large and the Lock Screen sizes everywhere.
+// Small, medium, large everywhere; extra-large on iOS 27+. No Lock Screen sizes.
 private func widgetFamilies() -> [WidgetFamily] {
-    var f: [WidgetFamily] = [.systemMedium, .systemLarge, .accessoryRectangular, .accessoryInline]
+    var f: [WidgetFamily] = [.systemSmall, .systemMedium, .systemLarge]
     #if XL27
-    if #available(iOS 27.0, *) { f.insert(.systemExtraLargePortrait, at: 0) }
+    if #available(iOS 27.0, *) { f.append(.systemExtraLargePortrait) }
     #endif
     return f
 }
@@ -473,7 +475,7 @@ struct SourceTopWidget: Widget {
             SourceWidgetView(entry: entry)
         }
         .configurationDisplayName("Top Stories")
-        .description("The day's top stories, one per source.")
+        .description("The day's top stories, one per source. Tap a story to open it in the app.")
         .supportedFamilies(widgetFamilies())
     }
 }
