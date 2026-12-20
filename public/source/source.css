@@ -3773,3 +3773,6 @@ html, body { overflow-x: clip; max-width: 100%; }
 /* Pill row: every pill and + Add keep their width, + Add is the last item in the row (never over a pill). */
 .spray-toggle .spray-pill { flex: none; }
 .spray-toggle::after { content: ""; flex: none; width: 2px; }
+
+.tune-support { text-decoration: none; }
+.tune-support .tune-opt-title { text-decoration: underline; }

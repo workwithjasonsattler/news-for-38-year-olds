@@ -1465,6 +1465,13 @@ async function seedProgressivePodcasts() {
       resolvedOutlets.push(match.outlet);
     }
 
+    for (const o of pack.outlets) {
+      if (!o.tip_url && !o.subscribe_url) continue;
+      const nm = o.outlet;
+      if (o.tip_url) await dbRun(`UPDATE dispatches SET tip_url = ? WHERE outlet = ? AND (tip_url IS NULL OR tip_url = '')`, [o.tip_url, nm]);
+      if (o.subscribe_url) await dbRun(`UPDATE dispatches SET subscribe_url = ? WHERE outlet = ? AND (subscribe_url IS NULL OR subscribe_url = '')`, [o.subscribe_url, nm]);
+    }
+
     const slug = slugify(pack.name);
     const existingPack = await dbGet(`SELECT id FROM feed_mixes WHERE slug = ?`, [slug]);
     if (existingPack) {
@@ -8117,6 +8124,31 @@ app.get("/api/admin/doctor", requireAdmin, async (req, res) => {
 });
 
 // Approving only ever fills an EMPTY field on one outlet, and every approval can be undone.
+// Readers can suggest a Support link for a listing. It goes into the same queue as the
+// machine proposals and changes nothing until an admin approves it. Signed-in only,
+// http(s) only, a few per day per reader.
+const suggestFixDay = new Map();
+app.post("/api/my/suggest-fix", async (req, res) => {
+  const user = await getCurrentUser(req);
+  if (!user) return res.status(401).json({ error: "Sign in to suggest a link." });
+  const outlet = String(req.body?.outlet || "").trim().slice(0, 200);
+  const kind = req.body?.kind === "subscribe_url" ? "subscribe_url" : "tip_url";
+  const value = String(req.body?.value || "").trim().slice(0, 500);
+  if (!outlet) return res.status(400).json({ error: "Which source is this for?" });
+  let u;
+  try { u = new URL(value); } catch { u = null; }
+  if (!u || !/^https?:$/.test(u.protocol)) return res.status(400).json({ error: "Paste a full web address that starts with http." });
+  const day = new Date().toISOString().slice(0, 10) + ":" + user.id;
+  const n = suggestFixDay.get(day) || 0;
+  if (n >= 10) return res.status(429).json({ error: "That's plenty for today. Try again tomorrow." });
+  const f = await dbGet(`SELECT id, tip_url, subscribe_url, is_corporate FROM feeds WHERE LOWER(outlet) = LOWER(?) AND submission_status = 'approved' LIMIT 1`, [outlet]);
+  if (!f) return res.status(404).json({ error: "We couldn't find that source." });
+  if (f.is_corporate) return res.status(409).json({ error: "We don't list Support links for corporate-owned outlets." });
+  if (f[kind]) return res.status(409).json({ error: "This source already has a Support link." });
+  suggestFixDay.set(day, n + 1);
+  await dbRun(`INSERT OR IGNORE INTO feed_proposals (feed_id, kind, value, found_at, status, created_at) VALUES (?, ?, ?, 'Suggested by a reader', 'pending', ?)`, [f.id, kind, u.toString(), new Date().toISOString()]);
+  res.json({ ok: true });
+});
 async function doctorApproveOne(id) {
   const p = await dbGet(`SELECT * FROM feed_proposals WHERE id = ? AND status = 'pending'`, [id]);
   if (!p) return { ok: false, status: 404, error: "Proposal not found." };
@@ -8128,6 +8160,9 @@ async function doctorApproveOne(id) {
   if (f[p.kind]) return { ok: false, status: 409, error: "That outlet already has a link in that field." };
   // p.kind is one of two fixed column names, checked above.
   await dbRun(`UPDATE feeds SET ${p.kind} = ? WHERE id = ?`, [p.value, p.feed_id]);
+  // Episodes already imported carry their own copy of the link; fill only empty ones.
+  const fo = await dbGet(`SELECT outlet FROM feeds WHERE id = ?`, [p.feed_id]);
+  if (fo?.outlet) await dbRun(`UPDATE dispatches SET ${p.kind} = ? WHERE outlet = ? AND (${p.kind} IS NULL OR ${p.kind} = '')`, [p.value, fo.outlet]);
   await dbRun(`UPDATE feed_proposals SET status = 'approved' WHERE id = ?`, [p.id]);
   return { ok: true };
 }
@@ -8161,6 +8196,8 @@ app.post("/api/admin/doctor/proposals/:id/undo", requireAdmin, async (req, res) 
   const f = await dbGet(`SELECT id, tip_url, subscribe_url FROM feeds WHERE id = ?`, [p.feed_id]);
   if (!f || f[p.kind] !== p.value) return res.status(409).json({ error: "That field has changed since, so it was left alone." });
   await dbRun(`UPDATE feeds SET ${p.kind} = '' WHERE id = ?`, [p.feed_id]);
+  const fo2 = await dbGet(`SELECT outlet FROM feeds WHERE id = ?`, [p.feed_id]);
+  if (fo2?.outlet) await dbRun(`UPDATE dispatches SET ${p.kind} = '' WHERE outlet = ? AND ${p.kind} = ?`, [fo2.outlet, p.value]);
   await dbRun(`UPDATE feed_proposals SET status = 'rejected' WHERE id = ?`, [p.id]);
   res.json({ ok: true });
 });

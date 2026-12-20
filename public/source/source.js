@@ -1088,6 +1088,9 @@
           </div>
           <div class="tune-opt-sub">Leaves out ${pod ? "episodes" : "videos"} with that whole word in the title. The same list as your stories.</div>
         </div>
+        ${src.reader_added ? "" : (/^https?:\/\//i.test(src.support_url || "")
+          ? `<a class="tune-opt tune-support" href="${escapeHtml(src.support_url)}" target="_blank" rel="noopener noreferrer"><span class="tune-opt-title">Support ${escapeHtml(ch)}</span><span class="tune-opt-sub">Opens their own page.</span></a>`
+          : `<button type="button" class="tune-opt" id="tuneSuggestBtn"><span class="tune-opt-title">Know their Support page?</span><span class="tune-opt-sub">Suggest it. A person checks it before it shows.</span></button>`)}
         ${src.reader_added
           ? `<button type="button" class="tune-opt" id="tuneRemoveBtn" style="margin-top:12px;"><span class="tune-opt-title">${pod ? "Remove show" : "Remove channel"}</span><span class="tune-opt-sub">Takes ${escapeHtml(ch)} out of your ${pod ? "podcasts" : "videos"} for good. You can add it again any time.</span></button>`
           : `<button type="button" class="tune-opt" id="tunePackBtn" style="margin-top:12px;"><span class="tune-opt-title">Add to an RSS Pack</span><span class="tune-opt-sub">Put this ${pod ? "show" : "channel"} in one of your own RSS Packs.</span></button>`}
@@ -1105,10 +1108,27 @@
     };
     el.querySelector("#tuneMuteBtn").addEventListener("click", doMute);
     mi.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); doMute(); } });
+    const sugBtn = el.querySelector("#tuneSuggestBtn");
+    if (sugBtn) sugBtn.addEventListener("click", () => {
+      if (!requireSignIn("Sign in to suggest a link.", () => openVideoTuneSheet(src))) { closeTuneSheet(); return; }
+      sugBtn.outerHTML = `<div class="tune-suggest"><div class="tune-opt-title" style="margin-top:14px;">Their Support page</div><div class="spray-picker-newrow"><input type="url" id="tuneSugInput" placeholder="https://" inputmode="url" autocomplete="off" maxlength="300"><button class="btn" id="tuneSugBtn" type="button">Send</button></div><div class="tune-opt-sub">Use a page on their own site, or one they link to.</div></div>`;
+      const inp = el.querySelector("#tuneSugInput");
+      const send = async () => {
+        const v = (inp.value || "").trim();
+        if (!v) return;
+        try {
+          await api("/api/my/suggest-fix", { method: "POST", body: JSON.stringify({ outlet: ch, kind: "tip_url", value: v }) });
+          closeTuneSheet();
+          toast("Thanks. A person will check it before it shows.");
+        } catch (e) { toast(e.message || "Couldn't send that."); }
+      };
+      el.querySelector("#tuneSugBtn").addEventListener("click", send);
+      inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); send(); } });
+    });
     const packBtn = el.querySelector("#tunePackBtn");
     if (packBtn) packBtn.addEventListener("click", () => {
       closeTuneSheet();
-      const plain = Object.assign({}, src); delete plain.video; delete plain.podcast;
+      const plain = Object.assign({}, src); delete plain.video; delete plain.podcast; delete plain.support_url;
       openSprayPicker(plain);
     });
     const rmBtn = el.querySelector("#tuneRemoveBtn");
@@ -1934,6 +1954,7 @@
     if (!src) return "";
     if (d.is_video) src.video = true;
     if (d.is_podcast) { src.video = true; src.podcast = true; }
+    if (d.is_video || d.is_podcast) src.support_url = d.tip_url || d.subscribe_url || "";
     if ((d.is_video || d.is_podcast) && d.reader_added) { src.reader_added = true; src.custom_source_id = d.custom_source_id; }
     const name = escapeHtml(src.label || (d.is_podcast ? "this show" : d.is_video ? "this channel" : "this source"));
     return `<button type="button" class="tune-btn src-menu-btn${cls ? " " + cls : ""}" data-tune='${escapeHtml(JSON.stringify(src))}' aria-label="Options for ${name}" title="Options for ${name}">${DOTS_SVG}</button>`;
