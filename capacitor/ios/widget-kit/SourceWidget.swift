@@ -1,12 +1,39 @@
-// SOURCE! Top Stories widget (SwiftUI, iOS 16+).
-// Fetches https://news-for-38-year-olds.onrender.com/api/widget/top itself, so it is fresh
-// every morning without the app being opened. No sign-in, no shared storage, no counts.
-// Taps open the app through the source:// scheme the app registers in Info.plist.
+// SOURCE! Top Stories widget, LARGE only. Built from scratch from spec v7 (Dec 20, 2026).
+// SwiftUI, iOS 16+. Fetches the public list itself; no account, no shared storage.
+// Layout: 14 header-top, 30 header, 144 featured, 81 row, 81 row, 17 footer, 14 bottom.
+// Side padding 16. Whole rows only: a row that does not fit is dropped, never clipped.
 
 import WidgetKit
 import SwiftUI
 
 private let endpoint = URL(string: "https://news-for-38-year-olds.onrender.com/api/widget/top?n=8")!
+
+// MARK: - Layout constants (change here, nowhere else)
+
+private enum L {
+    static let side: CGFloat = 16
+    static let top: CGFloat = 14
+    static let bottom: CGFloat = 14
+    static let header: CGFloat = 30
+    static let featured: CGFloat = 144
+    static let row: CGFloat = 81
+    static let footer: CGFloat = 17
+    static let featuredPic: CGFloat = 120
+    static let rowPic: CGFloat = 68
+    static let picRadius: CGFloat = 10
+    static let picGap: CGFloat = 12
+    static let textVPad: CGFloat = 3        // text may use the row height minus this, top and bottom
+    static var chrome: CGFloat { top + header + footer + bottom }
+}
+
+// MARK: - Look
+
+private extension Color {
+    static let ink = Color(red: 0.078, green: 0.086, blue: 0.106)      // #14161B
+    static let inkSoft = Color(red: 0.333, green: 0.341, blue: 0.369)   // #55575E
+    static let paper = Color(red: 0.953, green: 0.941, blue: 0.910)     // #F3F0E8
+    static let signal = Color(red: 1.0, green: 0.243, blue: 0.114)      // #FF3E1D
+}
 
 // MARK: - Data
 
@@ -16,39 +43,81 @@ struct APIStory: Decodable {
     let outlet: String
     let date: String?
     let thumb: String?
-    let hero: String?   // wide picture, used for the lead story
-    let group_id: String?      // lead item id; the app opens Full coverage by story id
-    let other_sources: Int?    // how many other outlets cover this story
+    let group_id: String?
+    let other_sources: Int?
 }
 struct APILabels: Decodable {
-    let title: String
-    let normal: String
-    let fallback_title: String
-    let fallback_sub: String
-    let empty: String
+    let title: String?
+    let normal: String?
+    let fallback_title: String?
+    let fallback_sub: String?
 }
 struct APITop: Decodable {
-    let fallback: Bool
-    let labels: APILabels
+    let fallback: Bool?
+    let labels: APILabels?
     let stories: [APIStory]
 }
 
-struct StoryItem: Identifiable {
-    let id: String
+struct Story: Identifiable, Codable {
+    let id: String          // id the app opens in Full coverage (group_id, else id)
     let headline: String
     let outlet: String
-    let date: Date?
-    let image: UIImage?   // fixed square thumbnail, nil when missing or not a photo
-    let others: Int       // other outlets covering this story
+    let published: Date?
+    let others: Int
+    var imageFile: String?  // file name in the widget's own cache folder; nil = no picture
 }
 
-struct SourceEntry: TimelineEntry {
-    let date: Date          // when the widget last fetched, shown as "Updated"
-    let title: String
-    let subtitle: String
-    let empty: String
-    let stories: [StoryItem]
+struct Snapshot: Codable {
+    var fetchedAt: Date
+    var title: String
+    var rule: String
+    var stories: [Story]
 }
+
+enum EntryState { case stories, empty, offlineNoCache }
+
+struct SourceEntry: TimelineEntry {
+    let date: Date               // timeline date; ages ("33m") are measured against this
+    let snapshot: Snapshot
+    let images: [String: UIImage]
+    let state: EntryState
+    var isPlaceholder = false
+}
+
+// MARK: - Own storage (last good list survives offline)
+
+private enum Store {
+    static var dir: URL {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        let d = base.appendingPathComponent("top-stories-widget", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }
+    static var json: URL { dir.appendingPathComponent("last.json") }
+
+    static func save(_ s: Snapshot, images: [String: Data]) {
+        // Replace the old pictures with the new ones.
+        if let old = try? FileManager.default.contentsOfDirectory(atPath: dir.path) {
+            for f in old where f.hasSuffix(".jpg") { try? FileManager.default.removeItem(at: dir.appendingPathComponent(f)) }
+        }
+        for (name, data) in images { try? data.write(to: dir.appendingPathComponent(name)) }
+        if let data = try? JSONEncoder().encode(s) { try? data.write(to: json) }
+    }
+
+    static func load() -> (Snapshot, [String: UIImage])? {
+        guard let data = try? Data(contentsOf: json), let s = try? JSONDecoder().decode(Snapshot.self, from: data) else { return nil }
+        var imgs: [String: UIImage] = [:]
+        for st in s.stories {
+            if let f = st.imageFile, let d = try? Data(contentsOf: dir.appendingPathComponent(f)), let i = UIImage(data: d) { imgs[f] = i }
+        }
+        return (s, imgs)
+    }
+}
+
+// MARK: - Fetching
+
+private let bundledTitle = "Top Stories"
+private let bundledRule = "Most covered today, one per source"
 
 private func parseDate(_ s: String?) -> Date? {
     guard let s = s else { return nil }
@@ -59,424 +128,361 @@ private func parseDate(_ s: String?) -> Date? {
     return f.date(from: s)
 }
 
-private func orDefault(_ s: String?, _ d: String) -> String {
+private func clean(_ s: String?, _ fallback: String) -> String {
     let t = (s ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    return t.isEmpty ? d : t
+    return t.isEmpty ? fallback : t
 }
 
-private func fetchImage(_ urlString: String?) async -> UIImage? {
+private func fetchImageData(_ urlString: String?) async -> Data? {
     guard let t = urlString, let u = URL(string: t) else { return nil }
     var r = URLRequest(url: u)
     r.timeoutInterval = 10
-    guard let (d, _) = try? await URLSession.shared.data(for: r) else { return nil }
-    return UIImage(data: d)
+    guard let (d, resp) = try? await URLSession.shared.data(for: r),
+          (resp as? HTTPURLResponse)?.statusCode == 200,
+          UIImage(data: d) != nil else { return nil }
+    return d
 }
 
-private func fetchEntry() async -> SourceEntry? {
+/// Returns a fresh snapshot (and its picture data), or nil if the list could not be fetched.
+private func fetchFresh() async -> (Snapshot, [String: Data])? {
     do {
         var req = URLRequest(url: endpoint)
         req.timeoutInterval = 15
-        let (data, _) = try await URLSession.shared.data(for: req)
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        guard (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         let top = try JSONDecoder().decode(APITop.self, from: data)
-        var items: [StoryItem] = []
-        // One story per source: take stories in Top Stories order and skip any whose
-        // source is already on the widget, until there are four (the widget shows the whole rows that fit).
+
+        // One story per source: first three distinct outlets, in the server's order.
         var seen = Set<String>()
-        let picks = top.stories.filter { seen.insert($0.outlet.lowercased()).inserted }.prefix(4)
+        let picks = top.stories.filter { seen.insert($0.outlet.lowercased()).inserted }.prefix(3)
+
+        var stories: [Story] = []
+        var imgs: [String: Data] = [:]
         for (i, s) in picks.enumerated() {
-            // The server decides if a story gets a picture (it rejects logos, app icons,
-            // tiny or banner images). A missing picture means the row has none: no logo,
-            // no tile, no placeholder.
-            _ = i
-            let img = await fetchImage(s.thumb)
-            items.append(StoryItem(id: s.group_id ?? s.id, headline: s.headline, outlet: s.outlet, date: parseDate(s.date), image: img, others: s.other_sources ?? 0))
+            var file: String? = nil
+            // The server only sends a picture it trusts (it rejects logos, icons, Google News art).
+            if let d = await fetchImageData(s.thumb) { file = "p\(i).jpg"; imgs["p\(i).jpg"] = d }
+            stories.append(Story(id: s.group_id ?? s.id, headline: s.headline, outlet: s.outlet,
+                                 published: parseDate(s.date), others: max(0, s.other_sources ?? 0), imageFile: file))
         }
-        return SourceEntry(
-            date: Date(),
-            // If the server sends nothing, use bundled defaults so a widget never shows
-            // without its title and printed rule.
-            title: orDefault(top.fallback ? top.labels.fallback_title : top.labels.title, "Top Stories"),
-            subtitle: orDefault(top.fallback ? top.labels.fallback_sub : top.labels.normal, top.fallback ? "Newest first" : "Most covered today, one per source"),
-            empty: top.labels.empty,
-            stories: items)
+        let fb = top.fallback ?? false
+        let title = clean(fb ? top.labels?.fallback_title : top.labels?.title, bundledTitle)
+        let rule = clean(fb ? top.labels?.fallback_sub : top.labels?.normal, bundledRule)
+        return (Snapshot(fetchedAt: Date(), title: title, rule: rule, stories: stories), imgs)
     } catch {
         return nil
     }
 }
 
-// Abstract sample art for the widget gallery: a soft gradient with a simple horizon and sun.
-private func sampleArt(_ i: Int) -> UIImage {
-    let palettes: [(UIColor, UIColor)] = [
-        (UIColor(red: 0.80, green: 0.77, blue: 0.67, alpha: 1), UIColor(red: 0.62, green: 0.58, blue: 0.47, alpha: 1)),
-        (UIColor(red: 0.72, green: 0.78, blue: 0.82, alpha: 1), UIColor(red: 0.50, green: 0.60, blue: 0.67, alpha: 1)),
-        (UIColor(red: 0.82, green: 0.74, blue: 0.68, alpha: 1), UIColor(red: 0.66, green: 0.52, blue: 0.45, alpha: 1)),
-        (UIColor(red: 0.73, green: 0.78, blue: 0.69, alpha: 1), UIColor(red: 0.52, green: 0.62, blue: 0.48, alpha: 1)),
-    ]
-    let pal = palettes[i % palettes.count]
+private func uiImages(_ d: [String: Data]) -> [String: UIImage] {
+    var o: [String: UIImage] = [:]
+    for (k, v) in d { if let i = UIImage(data: v) { o[k] = i } }
+    return o
+}
+
+// MARK: - Gallery preview (option A: finished content, SOURCE! artwork, no publisher photos)
+
+private func inkTile(_ seed: Int) -> UIImage {
     let size = CGSize(width: 240, height: 240)
     return UIGraphicsImageRenderer(size: size).image { ctx in
-        let c = ctx.cgContext
-        let colors = [pal.0.cgColor, pal.1.cgColor] as CFArray
-        if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
-            c.drawLinearGradient(g, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
-        }
-        UIColor.white.withAlphaComponent(0.35).setFill()
-        c.fillEllipse(in: CGRect(x: 138 - CGFloat(i) * 14, y: 52, width: 54, height: 54))
-        pal.1.withAlphaComponent(0.85).setFill()
-        c.fill(CGRect(x: 0, y: 160 + CGFloat(i % 2) * 14, width: size.width, height: 100))
+        UIColor(red: 0.078, green: 0.086, blue: 0.106, alpha: 1).setFill()
+        ctx.fill(CGRect(origin: .zero, size: size))
+        let font = UIFont.systemFont(ofSize: 170 - CGFloat(seed) * 8, weight: .heavy)
+        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor(red: 1, green: 0.243, blue: 0.114, alpha: 1)]
+        let str = NSString(string: "!")
+        let sz = str.size(withAttributes: attrs)
+        str.draw(at: CGPoint(x: (size.width - sz.width) / 2, y: (size.height - sz.height) / 2), withAttributes: attrs)
     }
+}
+
+private func sampleEntry(placeholder: Bool = false) -> SourceEntry {
+    let now = Date()
+    let stories = [
+        Story(id: "s1", headline: "The story the most sources cover goes first, with a bigger picture",
+              outlet: "The lead outlet", published: now.addingTimeInterval(-33 * 60), others: 4, imageFile: "s1"),
+        Story(id: "s2", headline: "Each story appears once, from one source, with a count of the others covering it",
+              outlet: "Next outlet", published: now.addingTimeInterval(-2 * 3600), others: 3, imageFile: "s2"),
+        Story(id: "s3", headline: "Tap any story to open it in the app, newest coverage first",
+              outlet: "Third outlet", published: now.addingTimeInterval(-5 * 3600), others: 2, imageFile: "s3"),
+    ]
+    let snap = Snapshot(fetchedAt: now, title: bundledTitle, rule: bundledRule, stories: stories)
+    return SourceEntry(date: now, snapshot: snap, images: ["s1": inkTile(0), "s2": inkTile(1), "s3": inkTile(2)],
+                       state: .stories, isPlaceholder: placeholder)
 }
 
 // MARK: - Provider
 
 struct Provider: TimelineProvider {
-    // Gallery and placeholder preview. Plainly sample text, and art drawn in code (our own,
-    // no publisher photos, nothing to import into Xcode).
-    private let sample = SourceEntry(
-        date: Date(), title: "Top Stories", subtitle: "Most covered today, one per source", empty: "",
-        stories: [
-            StoryItem(id: "s1", headline: "Sample headline: city council votes to reopen the closed library branch after a two-year push by residents and a last-minute budget fix", outlet: "Example Gazette", date: Date().addingTimeInterval(-3600), image: sampleArt(0), others: 16),
-            StoryItem(id: "s2", headline: "Sample headline: state regulators approve a new rule on rural clinic funding, and clinics in three counties say they can keep their doors open", outlet: "Sample Public Radio", date: Date().addingTimeInterval(-18000), image: sampleArt(1), others: 5),
-            StoryItem(id: "s3", headline: "Sample headline: school board delays a vote on the new calendar as parents and teachers ask for more time to review the plan", outlet: "Example Tribune", date: Date().addingTimeInterval(-14400), image: sampleArt(2), others: 3),
-            StoryItem(id: "s4", headline: "Sample headline: a small county newsroom adds a second reporter", outlet: "Sample Weekly", date: Date().addingTimeInterval(-7200), image: sampleArt(3), others: 2),
-        ])
-
-    func placeholder(in context: Context) -> SourceEntry { sample }
+    func placeholder(in context: Context) -> SourceEntry { sampleEntry(placeholder: true) }
 
     func getSnapshot(in context: Context, completion: @escaping (SourceEntry) -> Void) {
-        if context.isPreview { completion(sample); return }
-        Task { completion(await fetchEntry() ?? sample) }
+        if context.isPreview { completion(sampleEntry()); return }
+        Task { completion(await makeEntries(at: Date()).first ?? sampleEntry()) }
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<SourceEntry>) -> Void) {
         Task {
-            let next = Date().addingTimeInterval(30 * 60)
-            if let entry = await fetchEntry() {
-                completion(Timeline(entries: [entry], policy: .after(next)))
-            } else {
-                // Keep it quiet when offline: try again sooner.
-                let empty = SourceEntry(date: Date(), title: "Top Stories", subtitle: "", empty: "Can't reach SOURCE! right now.", stories: [])
-                completion(Timeline(entries: [empty], policy: .after(Date().addingTimeInterval(10 * 60))))
-            }
+            let now = Date()
+            let entries = await makeEntries(at: now)
+            // Reload in 30 minutes when it worked, sooner when offline with nothing to show.
+            let failed = entries.first?.state == .offlineNoCache
+            completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(failed ? 10 * 60 : 30 * 60))))
         }
     }
-}
 
-// MARK: - Look
+    /// Several entries 10 minutes apart so the ages ("33m") stay right between fetches.
+    private func makeEntries(at now: Date) async -> [SourceEntry] {
+        var snap: Snapshot
+        var images: [String: UIImage]
+        var state: EntryState = .stories
 
-private extension Color {
-    static let ink = Color(red: 0.078, green: 0.086, blue: 0.106)        // #14161B
-    static let inkSoft = Color(red: 0.333, green: 0.341, blue: 0.369)     // #55575E
-    static let paper = Color(red: 0.953, green: 0.941, blue: 0.910)       // #F3F0E8
-    static let signal = Color(red: 1.0, green: 0.243, blue: 0.114)        // #FF3E1D
-    // The widget keeps its paper background and ink text in light and dark mode.
-    static let bg = Color.paper
-    static let fg = Color.ink
-}
-
-private extension View {
-    @ViewBuilder func sourceBackground() -> some View {
-        if #available(iOS 17.0, *) {
-            self.containerBackground(for: .widget) { Color.bg }
+        if let (fresh, data) = await fetchFresh() {
+            Store.save(fresh, images: data)
+            snap = fresh
+            images = uiImages(data)
+        } else if let (cached, imgs) = Store.load() {
+            snap = cached           // offline: keep the last list and its Updated time
+            images = imgs
         } else {
-            self.background(Color.bg)
+            let empty = Snapshot(fetchedAt: now, title: bundledTitle, rule: bundledRule, stories: [])
+            return [SourceEntry(date: now, snapshot: empty, images: [:], state: .offlineNoCache)]
+        }
+        if snap.stories.isEmpty { state = .empty }
+        return (0..<4).map { i in
+            SourceEntry(date: now.addingTimeInterval(Double(i) * 10 * 60), snapshot: snap, images: images, state: state)
         }
     }
 }
 
-struct Wordmark: View {
-    var size: CGFloat = 13
-    var onDark: Bool = false
-    var body: some View {
-        (Text("SOURCE").fontWeight(.heavy) + Text("!").fontWeight(.heavy).foregroundColor(.signal))
-            .font(.system(size: size))
-            .foregroundColor(onDark ? Color.white : Color.fg)
-    }
-}
+// MARK: - Small helpers
 
-// Shortest possible age: 52m, 3h, 1d. No "ago", no "min.".
 private func shortAge(_ d: Date?, now: Date) -> String? {
     guard let d = d else { return nil }
     let secs = max(0, now.timeIntervalSince(d))
-    if secs < 3600 { return "\(max(1, Int(secs / 60)))m" }
-    if secs < 86400 { return "\(Int(secs / 3600))h" }
-    return "\(Int(secs / 86400))d"
+    if secs < 90 { return "now" }
+    let m = Int(secs / 60)
+    if m < 60 { return "\(m)m" }
+    let h = m / 60
+    if h < 24 { return "\(h)h" }
+    return "\(h / 24)d"
 }
 
-// For VoiceOver: "52 minutes ago".
 private func spokenAge(_ d: Date?, now: Date) -> String {
     guard let d = d else { return "" }
-    let secs = max(0, now.timeIntervalSince(d))
-    if secs < 3600 { let n = max(1, Int(secs / 60)); return "\(n) minute\(n == 1 ? "" : "s") ago" }
-    if secs < 86400 { let n = Int(secs / 3600); return "\(n) hour\(n == 1 ? "" : "s") ago" }
-    let n = Int(secs / 86400); return "\(n) day\(n == 1 ? "" : "s") ago"
+    let m = max(0, Int(now.timeIntervalSince(d) / 60))
+    if m < 2 { return "just now" }
+    if m < 60 { return "\(m) minutes ago" }
+    let h = m / 60
+    if h < 24 { return h == 1 ? "1 hour ago" : "\(h) hours ago" }
+    return "\(h / 24) days ago"
 }
 
-// MARK: - Sizes (from the comps; the comps win over any number in the spec)
-
-struct Metrics {
-    let rows: Int            // most stories this size shows
-    let title: CGFloat       // "Top Stories" in orange
-    let mark: CGFloat        // SOURCE! at the right
-    let leadHeadline: CGFloat  // first story: bigger (extra-large and large only)
-    let leadThumb: CGFloat
-    let headline: CGFloat    // other stories; medium weight, never bold, never shrunk
-    let thumb: CGFloat       // square picture, 0 = none on this size
-    let meta: CGFloat        // outlet line
-    let rowPad: CGFloat      // space above and below each row
-    let footer: CGFloat
-    let twoLineFooter: Bool
-    let dividers: Bool
-    // Explicit padding (the system margins are switched off). Comp values.
-    let padTop: CGFloat
-    let padBottom: CGFloat
-    let padSide: CGFloat
-
-    static let extraLarge = Metrics(rows: 3, title: 30, mark: 13, leadHeadline: 22, leadThumb: 132, headline: 18, thumb: 100, meta: 12, rowPad: 12, footer: 11, twoLineFooter: false, dividers: true,  padTop: 14, padBottom: 12, padSide: 16)
-    static let large      = Metrics(rows: 2, title: 26, mark: 13, leadHeadline: 22, leadThumb: 120, headline: 18, thumb: 80,  meta: 12, rowPad: 10, footer: 11, twoLineFooter: false, dividers: true,  padTop: 12, padBottom: 10, padSide: 16)
-    static let medium     = Metrics(rows: 1, title: 14, mark: 11, leadHeadline: 17, leadThumb: 76,  headline: 17, thumb: 76,  meta: 12, rowPad: 3,  footer: 10, twoLineFooter: false, dividers: true,  padTop: 10, padBottom: 8,  padSide: 16)
-    static let small      = Metrics(rows: 1, title: 14, mark: 10, leadHeadline: 14, leadThumb: 0,   headline: 14, thumb: 0,   meta: 11, rowPad: 0,  footer: 10, twoLineFooter: true,  dividers: false, padTop: 12, padBottom: 10, padSide: 12)
+private func updatedText(_ fetched: Date, now: Date) -> String {
+    let f = DateFormatter()
+    if now.timeIntervalSince(fetched) > 24 * 3600 {
+        f.setLocalizedDateFormatFromTemplate("MMMd")
+    } else {
+        f.timeStyle = .short
+        f.dateStyle = .none
+    }
+    return "Updated " + f.string(from: fetched)
 }
 
-// Metadata line: "Outlet · +N · 52m". Truncation order: drop "+N" first, then cut the
-// outlet name with an ellipsis. The time is never cut.
-struct SourceLine: View {
-    let item: StoryItem
+private func storyURL(_ id: String) -> URL {
+    let q = id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? id
+    return URL(string: "source://story?id=\(q)") ?? readURL
+}
+private let readURL = URL(string: "source://read?top=1")!
+
+// MARK: - Views
+
+private struct Meta: View {
+    let story: Story
     let now: Date
-    let size: CGFloat
-    private var age: String? { shortAge(item.date, now: now) }
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            line(showOthers: true, cutName: false)
-            line(showOthers: false, cutName: false)
-            line(showOthers: false, cutName: true)
-        }
-        .font(.system(size: size))
-        .foregroundColor(Color.inkSoft)
+
+    private var line: Text {
+        var rest = ""
+        if story.others > 0 { rest += "+\(story.others)" }
+        if let a = shortAge(story.published, now: now) { rest += (rest.isEmpty ? "" : " \u{00B7} ") + a }
+        let outlet = Text(story.outlet).font(.system(size: 12, weight: .semibold)).foregroundColor(.ink)
+        if rest.isEmpty { return outlet }
+        return outlet + Text("  " + rest).font(.system(size: 12)).foregroundColor(.inkSoft)
     }
-    @ViewBuilder
-    private func line(showOthers: Bool, cutName: Bool) -> some View {
-        HStack(spacing: 4) {
-            if cutName {
-                Text(item.outlet).lineLimit(1).truncationMode(.tail)
-            } else {
-                Text(item.outlet).lineLimit(1).fixedSize(horizontal: true, vertical: false)
-            }
-            if showOthers && item.others > 0 {
-                Text("·").fixedSize()
-                Text("+\(item.others)").lineLimit(1).fixedSize()
-            }
-            if let a = age {
-                Text("·").fixedSize()
-                Text(a).lineLimit(1).fixedSize().layoutPriority(2)
-            }
-        }
-    }
+
+    var body: some View { line.lineLimit(1) }
 }
 
-// A real picture only. No picture means nothing is drawn: no tile, no logo, no letter,
-// and the headline runs the full width of the row.
-struct Thumb: View {
-    let item: StoryItem
+private struct Pic: View {
+    let image: UIImage
     let size: CGFloat
     var body: some View {
-        if size > 0, let img = item.image {
-            Image(uiImage: img).resizable().scaledToFill()
-                .frame(width: size, height: size)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .accessibilityHidden(true)
-        }
+        Image(uiImage: image)
+            .resizable()
+            .aspectRatio(contentMode: .fill)
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: L.picRadius, style: .continuous))
     }
 }
 
-// "Top Stories" in orange (large text only), small SOURCE! mark with the orange ! at right.
-struct Header: View {
-    let title: String
-    let m: Metrics
-    var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title)
-                .font(.system(size: m.title, weight: .semibold))
-                .foregroundColor(.signal)
-                .lineLimit(1)
-            Spacer(minLength: 8)
-            Wordmark(size: m.mark)
-        }
-        .padding(.bottom, m.title >= 26 ? 8 : 2)
-    }
-}
-
-// One footer line, secondary ink, never wraps. If the rule does not fit it shortens to
-// "Most covered today, one per source · Updated 1:52 PM". Small uses two short lines.
-struct Footer: View {
-    let entry: SourceEntry
-    let m: Metrics
-    var body: some View {
-        Group {
-            if m.twoLineFooter {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("Most covered today").lineLimit(1)
-                    HStack(spacing: 3) { Text("Updated"); Text(entry.date, style: .time) }.lineLimit(1)
-                }
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 3) {
-                        Text(entry.subtitle.isEmpty ? entry.title : entry.subtitle).lineLimit(1).fixedSize()
-                        Text("·"); Text("Updated"); Text(entry.date, style: .time)
-                    }
-                    HStack(spacing: 3) {
-                        Text("Most covered today, one per source").lineLimit(1).fixedSize()
-                        Text("·"); Text("Updated"); Text(entry.date, style: .time)
-                    }
-                }
-                .lineLimit(1)
-            }
-        }
-        .font(.system(size: m.footer))
-        .foregroundColor(Color.inkSoft)
-    }
-}
-
-private func storyURL(_ s: StoryItem) -> URL {
-    URL(string: "source://story?id=\(s.id)") ?? URL(string: "source://read?top=1")!
-}
-
-// One story row: outlet line over a medium-weight headline, picture on the right only
-// when there is a real one. VoiceOver reads the whole row as one item.
-struct StoryRow: View {
-    let item: StoryItem
+private struct StoryRow: View {
+    let story: Story
+    let image: UIImage?
     let now: Date
-    let m: Metrics
-    let lead: Bool
-    let lines: Int
-    private var label: String {
-        var parts = [item.outlet]
-        if item.others > 0 { parts.append("plus \(item.others) source\(item.others == 1 ? "" : "s")") }
-        let age = spokenAge(item.date, now: now)
-        if !age.isEmpty { parts.append(age) }
-        return parts.joined(separator: ", ") + ". " + item.headline
-    }
-    var body: some View {
-        Link(destination: storyURL(item)) {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    SourceLine(item: item, now: now, size: m.meta)
-                    Text(item.headline)
-                        .font(.system(size: lead ? m.leadHeadline : m.headline, weight: .medium))
-                        .foregroundColor(.ink)
-                        .lineLimit(lines)
-                        .multilineTextAlignment(.leading)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Thumb(item: item, size: lead ? m.leadThumb : m.thumb)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+    let featured: Bool
+
+    private var height: CGFloat { featured ? L.featured : L.row }
+    private var picSize: CGFloat { featured ? L.featuredPic : L.rowPic }
+    private var fontSize: CGFloat { featured ? 22 : 16 }
+
+    // Headline limited to n lines, text block measured at its natural height.
+    private func block(_ n: Int) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Meta(story: story, now: now)
+            Text(story.headline)
+                .font(.system(size: fontSize, weight: .medium))
+                .foregroundColor(.ink)
+                .lineLimit(n)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    // Try the most lines first; fall to fewer so the row is never clipped.
+    @ViewBuilder private var fitted: some View {
+        if featured {
+            ViewThatFits(in: .vertical) { block(5); block(4); block(3); block(2) }
+        } else {
+            ViewThatFits(in: .vertical) { block(3); block(2) }
+        }
+    }
+
+    private var text: some View {
+        fitted
+            .padding(.vertical, L.textVPad)
+            .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: L.picGap) {
+            text
+            if let img = image { Pic(image: img, size: picSize) }
+        }
+        .frame(height: height)
+        .clipped()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label)
+        .accessibilityLabel(a11y)
+    }
+
+    private var a11y: String {
+        var s = "\(story.headline). \(story.outlet)."
+        if story.others > 0 { s += story.others == 1 ? " 1 other source." : " \(story.others) other sources." }
+        let a = spokenAge(story.published, now: now)
+        if !a.isEmpty { s += " \(a)." }
+        return s
     }
 }
 
-// One layout for every size. It offers several versions (most rows at 4 lines first, then
-// fewer rows, then fewer lines) and SwiftUI uses the first that fits, so a row is never
-// cut off: it shows fewer rows instead.
-struct WidgetBody: View {
-    let entry: SourceEntry
-    let m: Metrics
+private struct Hairline: View {
+    var body: some View { Rectangle().fill(Color.ink.opacity(0.2)).frame(height: 0.5) }
+}
 
-    // rows: how many stories; leadLines: lines for the first story; restLines: for the others.
-    @ViewBuilder
-    private func version(rows: Int, leadLines: Int, restLines: Int) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Header(title: entry.title, m: m)
-            if entry.stories.isEmpty {
-                Text(entry.empty).font(.system(size: 13)).foregroundColor(Color.inkSoft)
-            } else {
-                ForEach(Array(entry.stories.prefix(rows).enumerated()), id: \.element.id) { pair in
-                    if m.dividers { Rectangle().fill(Color.ink.opacity(0.2)).frame(height: 0.5) }
-                    StoryRow(item: pair.element, now: entry.date, m: m,
-                             lead: pair.offset == 0, lines: pair.offset == 0 ? leadLines : restLines)
-                        .padding(.vertical, m.rowPad)
-                }
-            }
-            Spacer(minLength: 0)
-            Footer(entry: entry, m: m).padding(.top, 4)
+private struct Header: View {
+    let title: String
+    var body: some View {
+        HStack(alignment: .center) {
+            Text(title)
+                .font(.system(size: 24, weight: .bold))
+                .foregroundColor(.signal)       // large bold only: orange is 3.1:1 on paper
+                .lineLimit(1)
+                .minimumScaleFactor(0.9)
+            Spacer(minLength: 8)
+            (Text("SOURCE").font(.system(size: 12, weight: .semibold)).foregroundColor(.ink)
+             + Text("!").font(.system(size: 12, weight: .semibold)).foregroundColor(.signal))
+                .accessibilityLabel("SOURCE!")
+        }
+        .frame(height: L.header)
+    }
+}
+
+private struct Footer: View {
+    let text: String
+    var body: some View {
+        Text(text)
+            .font(.system(size: 10))
+            .foregroundColor(.inkSoft)
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+            .frame(height: L.footer, alignment: .center)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct Message: View {
+    let line1: String
+    let line2: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(line1).font(.system(size: 17, weight: .semibold)).foregroundColor(.ink)
+            Text(line2).font(.system(size: 13)).foregroundColor(.inkSoft)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    var body: some View {
-        // Whole rows only, never clipped. Each size lists its versions from fullest to
-        // smallest and SwiftUI uses the first that fits: first the lead drops from 5 lines
-        // to 4, then rows drop, then lines. (No `if` inside ViewThatFits: that would make
-        // SwiftUI treat the versions as one child.)
-        Group {
-            switch m.rows {
-            case 3:
-                ViewThatFits(in: .vertical) {
-                    version(rows: 3, leadLines: 5, restLines: 4)
-                    version(rows: 3, leadLines: 4, restLines: 4)
-                    version(rows: 2, leadLines: 5, restLines: 4)
-                    version(rows: 2, leadLines: 4, restLines: 4)
-                    version(rows: 1, leadLines: 5, restLines: 4)
-                    version(rows: 1, leadLines: 4, restLines: 4)
-                    version(rows: 1, leadLines: 3, restLines: 3)
-                    version(rows: 1, leadLines: 2, restLines: 2)
-                }
-            case 2:
-                ViewThatFits(in: .vertical) {
-                    version(rows: 2, leadLines: 5, restLines: 3)
-                    version(rows: 2, leadLines: 4, restLines: 3)
-                    version(rows: 2, leadLines: 4, restLines: 2)
-                    version(rows: 1, leadLines: 5, restLines: 3)
-                    version(rows: 1, leadLines: 4, restLines: 3)
-                    version(rows: 1, leadLines: 3, restLines: 3)
-                    version(rows: 1, leadLines: 2, restLines: 2)
-                }
-            default:
-                ViewThatFits(in: .vertical) {
-                    version(rows: 1, leadLines: 4, restLines: 4)
-                    version(rows: 1, leadLines: 3, restLines: 3)
-                    version(rows: 1, leadLines: 2, restLines: 2)
-                }
-            }
-        }
-        .padding(EdgeInsets(top: m.padTop, leading: m.padSide, bottom: m.padBottom, trailing: m.padSide))
-        .modifier(ShowSampleWhenPlaceholder())
-        .widgetURL(URL(string: "source://read?top=1"))
-        .sourceBackground()
+        .padding(.top, 14)
     }
 }
 
-// In the widget gallery the system draws the preview "redacted" (gray bars and a gray
-// picture glyph). Opt out so the gallery shows our own sample art and text.
-struct ShowSampleWhenPlaceholder: ViewModifier {
-    @Environment(\.redactionReasons) private var reasons
-    func body(content: Content) -> some View {
-        if reasons.contains(.placeholder) { content.unredacted() } else { content }
-    }
-}
-
-struct SourceWidgetView: View {
-    @Environment(\.widgetFamily) private var family
+struct LargeView: View {
     let entry: SourceEntry
+
     var body: some View {
-        switch family {
-        case .systemSmall: WidgetBody(entry: entry, m: .small)
-        case .systemMedium: WidgetBody(entry: entry, m: .medium)
-        case .systemLarge: WidgetBody(entry: entry, m: .large)
-        default:
-            // Extra-large needs the Xcode 27 SDK. It is behind the XL27 build flag so the
-            // widget still builds on older Xcode. Older phones keep small, medium and large.
-            #if XL27
-            if #available(iOS 27.0, *), family == .systemExtraLargePortrait {
-                WidgetBody(entry: entry, m: .extraLarge)
-            } else {
-                WidgetBody(entry: entry, m: .medium)
+        GeometryReader { geo in
+            let avail = geo.size.height - L.chrome
+            let s = entry.snapshot
+            let now = entry.date
+            // Whole rows only: featured always (if any story), then rows 2 and 3 only if they fit.
+            let fit: Int = avail >= L.featured + 2 * L.row ? 3 : (avail >= L.featured + L.row ? 2 : 1)
+            let shown = Array(s.stories.prefix(min(fit, 3)))
+
+            VStack(spacing: 0) {
+                Link(destination: readURL) { Header(title: s.title) }
+                    .padding(.top, L.top)
+
+                if entry.state == .stories {
+                    ForEach(Array(shown.enumerated()), id: \.element.id) { i, st in
+                        Link(destination: storyURL(st.id)) {
+                            StoryRow(story: st, image: st.imageFile.flatMap { entry.images[$0] }, now: now, featured: i == 0)
+                        }
+                        .overlay(alignment: .top) { Hairline() }
+                    }
+                } else if entry.state == .empty {
+                    Message(line1: "No top stories yet.", line2: "Open SOURCE! to choose sources.")
+                } else {
+                    Message(line1: "Can't reach SOURCE! right now.", line2: "Open SOURCE! to try again.")
+                }
+
+                Spacer(minLength: 0)
+                Footer(text: footerText(s, now: now))
+                    .padding(.bottom, L.bottom)
             }
-            #else
-            WidgetBody(entry: entry, m: .medium)
-            #endif
+            .padding(.horizontal, L.side)
+        }
+        .redacted(reason: entry.isPlaceholder ? .placeholder : [])
+        .widgetBackground()
+        .widgetURL(readURL)
+    }
+
+    private func footerText(_ s: Snapshot, now: Date) -> String {
+        if entry.state == .offlineNoCache { return "Not updated yet" }
+        return "\(s.rule) \u{00B7} \(updatedText(s.fetchedAt, now: now))"
+    }
+}
+
+private extension View {
+    // Paper in light and dark (dark mode is not designed yet; see spec section 9).
+    @ViewBuilder func widgetBackground() -> some View {
+        if #available(iOS 17.0, *) {
+            self.containerBackground(for: .widget) { Color.paper }
+        } else {
+            self.background(Color.paper)
         }
     }
 }
@@ -485,38 +491,27 @@ struct SourceWidgetView: View {
 
 @main
 struct SourceWidgetBundle: WidgetBundle {
-    var body: some Widget { SourceTopWidget() }
-}
-
-// Small, medium, large everywhere; extra-large on iOS 27+. No Lock Screen sizes.
-private func widgetFamilies() -> [WidgetFamily] {
-    var f: [WidgetFamily] = [.systemSmall, .systemMedium, .systemLarge]
-    #if XL27
-    if #available(iOS 27.0, *) { f.append(.systemExtraLargePortrait) }
-    #endif
-    return f
+    var body: some Widget { SourceTopStoriesWidget() }
 }
 
 extension WidgetConfiguration {
-    // iOS 17+ adds 16 pt of margin by default. We set our own padding from the comps.
-    func contentMarginsDisabledIfAvailable() -> some WidgetConfiguration {
-        if #available(iOSApplicationExtension 17.0, *) {
-            return self.contentMarginsDisabled()
-        } else {
-            return self
-        }
+    // iOS 17 adds 16 pt of margin by default. The spec sets padding explicitly.
+    func marginsOffIfAvailable() -> some WidgetConfiguration {
+        if #available(iOSApplicationExtension 17.0, *) { return self.contentMarginsDisabled() }
+        return self
     }
 }
 
-struct SourceTopWidget: Widget {
-    let kind = "SourceTopWidget"
+struct SourceTopStoriesWidget: Widget {
+    // New kind so an old widget on a test phone does not collide with this one.
+    let kind = "SourceTopStoriesLarge"
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: Provider()) { entry in
-            SourceWidgetView(entry: entry)
+            LargeView(entry: entry)
         }
         .configurationDisplayName("Top Stories")
         .description("The day's top stories, one per source. Tap a story to open it in the app.")
-        .supportedFamilies(widgetFamilies())
-        .contentMarginsDisabledIfAvailable()
+        .supportedFamilies([.systemLarge])
+        .marginsOffIfAvailable()
     }
 }

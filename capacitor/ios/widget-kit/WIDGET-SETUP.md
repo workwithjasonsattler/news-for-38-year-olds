@@ -42,3 +42,12 @@ small or Lock Screen widget should open Read.
   tell the widget when it was last opened (an App Group plus a small native plugin).
   The server side is ready: GET /api/widget/count?since=<ms>.
 - Pictures show only for stories that have one; others show the outlet's initials.
+
+## Dec 20 rebuild (spec v7): Large only
+SourceWidget.swift was rewritten from scratch. It offers ONE widget (kind
+`SourceTopStoriesLarge`, family Large) with three stories, the first one taller.
+Medium, Small and Extra large are gone until Large is seen on a real iPhone.
+To install it: delete the old SourceWidget.swift from the widget group (Move to
+Trash), drag this one in from capacitor/ios/widget-kit/, tick only the widget
+extension, choose Don't Create on the bridging header prompt, Play, then remove
+the old widget from the simulator home screen and add the new one.
