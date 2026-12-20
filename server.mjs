@@ -899,6 +899,12 @@ async function seedCorePacks() {
         byFeedUrl.set(o.feed_url.trim(), match);
         feedsInserted++;
       }
+      if (byName && match.fallback_beat === "Podcast" && (o.tip_url || o.subscribe_url)) {
+        const row = await dbGet(`SELECT tip_url, subscribe_url FROM feeds WHERE id = ?`, [match.id]);
+        if (row && !(row.tip_url || "").trim() && !(row.subscribe_url || "").trim()) {
+          await dbRun(`UPDATE feeds SET tip_url = ?, subscribe_url = ? WHERE id = ?`, [o.tip_url || "", o.subscribe_url || "", match.id]);
+        }
+      }
       resolvedOutlets.push(match.outlet);
     }
 
@@ -1295,6 +1301,12 @@ async function seedPopCulturePacks() {
         );
         feedsUpdated++;
       }
+      if (byName && match.fallback_beat === "Podcast" && (o.tip_url || o.subscribe_url)) {
+        const row = await dbGet(`SELECT tip_url, subscribe_url FROM feeds WHERE id = ?`, [match.id]);
+        if (row && !(row.tip_url || "").trim() && !(row.subscribe_url || "").trim()) {
+          await dbRun(`UPDATE feeds SET tip_url = ?, subscribe_url = ? WHERE id = ?`, [o.tip_url || "", o.subscribe_url || "", match.id]);
+        }
+      }
       resolvedOutlets.push(match.outlet);
     }
 
@@ -1386,6 +1398,21 @@ const STARTER_PROGRESSIVE_PODCASTS = [
       { outlet: "The Daily Beans", feed_url: "https://feeds.simplecast.com/bOogzwqU" },
       { outlet: "Next Comes What", feed_url: "https://feeds.libsyn.com/555737/rss" },
       { outlet: "Ball of Thread", feed_url: "https://feeds.libsyn.com/528757/rss" },
+      // Added Dec 2026 (feeds found via Apple's lookup, Support pages only where
+      // the show's own page was found; blank = none approved yet).
+      { outlet: "Native Land Pod", feed_url: "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/2ff2787c-f4fa-44c3-901e-b0df01400acb/14e7fc6c-fcbf-4b34-98bc-b0df0140ae06/podcast.rss" },
+      { outlet: "Movement Memos", feed_url: "https://feeds.megaphone.fm/movementmemos" },
+      { outlet: "Strict Scrutiny", feed_url: "https://audioboom.com/channels/5166629.rss" },
+      { outlet: "Intersectionality Matters!", feed_url: "https://feeds.megaphone.fm/RUPRI9984169022" },
+      { outlet: "The Red Nation Podcast", feed_url: "https://rss.libsyn.com/shows/219962/destinations/1602425.xml" },
+      { outlet: "All My Relations Podcast", feed_url: "https://rss.buzzsprout.com/262196.rss", tip_url: "https://www.patreon.com/allmyrelationspodcast" },
+      { outlet: "Hysteria", feed_url: "https://audioboom.com/channels/5166619.rss" },
+      { outlet: "Rising Up With Sonali", feed_url: "https://risingupwithsonali.com/feed/podcast/", tip_url: "https://www.risingupwithsonali.com/membership" },
+      { outlet: "Our Body Politic", feed_url: "https://feeds.simplecast.com/_xaPhs1s" },
+      { outlet: "Pod Save the People", feed_url: "https://audioboom.com/channels/5166625.rss" },
+      { outlet: "Latino USA", feed_url: "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/eba15fe4-c3fd-4e63-a8f9-b2dc01092685/a324c6a1-2e41-486b-b538-b2dc010926c5/podcast.rss", tip_url: "http://futuromediagroup.org/donate/" },
+      { outlet: "Amicus", feed_url: "https://my.slate.com/podcasts/feeds/amicus/" },
+      { outlet: "Code Switch", feed_url: "https://feeds.npr.org/510312/podcast.xml" },
     ],
   },
 ];
@@ -1412,8 +1439,8 @@ async function seedProgressivePodcasts() {
       if (!match) {
         const info = await dbRun(
           `INSERT INTO feeds (outlet, default_author, feed_url, tip_url, subscribe_url, fallback_beat, beat_keywords, items_per_feed, bluesky_handle, feed_type, youtube_channel_id, submission_status, is_corporate, parent_company, wire_eligible)
-           VALUES (?, '', ?, '', '', 'Podcast', '{}', 3, '', 'outlet', NULL, 'approved', ?, ?, 0)`,
-          [o.outlet, o.feed_url, o.is_corporate ? 1 : 0, o.parent_company || null]
+           VALUES (?, '', ?, ?, ?, 'Podcast', '{}', 3, '', 'outlet', NULL, 'approved', ?, ?, 0)`,
+          [o.outlet, o.feed_url, o.tip_url || '', o.subscribe_url || '', o.is_corporate ? 1 : 0, o.parent_company || null]
         );
         match = { id: info.lastInsertRowid, outlet: o.outlet, feed_url: o.feed_url, fallback_beat: "Podcast" };
         byOutletLower.set(o.outlet.toLowerCase(), match);
@@ -1428,6 +1455,12 @@ async function seedProgressivePodcasts() {
           [o.feed_url, o.is_corporate ? 1 : 0, o.parent_company || null, match.id]
         );
         feedsUpdated++;
+      }
+      if (byName && match.fallback_beat === "Podcast" && (o.tip_url || o.subscribe_url)) {
+        const row = await dbGet(`SELECT tip_url, subscribe_url FROM feeds WHERE id = ?`, [match.id]);
+        if (row && !(row.tip_url || "").trim() && !(row.subscribe_url || "").trim()) {
+          await dbRun(`UPDATE feeds SET tip_url = ?, subscribe_url = ? WHERE id = ?`, [o.tip_url || "", o.subscribe_url || "", match.id]);
+        }
       }
       resolvedOutlets.push(match.outlet);
     }
