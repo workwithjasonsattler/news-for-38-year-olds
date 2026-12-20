@@ -59,6 +59,11 @@ private func parseDate(_ s: String?) -> Date? {
     return f.date(from: s)
 }
 
+private func orDefault(_ s: String?, _ d: String) -> String {
+    let t = (s ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    return t.isEmpty ? d : t
+}
+
 private func fetchImage(_ urlString: String?) async -> UIImage? {
     guard let t = urlString, let u = URL(string: t) else { return nil }
     var r = URLRequest(url: u)
@@ -75,7 +80,7 @@ private func fetchEntry() async -> SourceEntry? {
         let top = try JSONDecoder().decode(APITop.self, from: data)
         var items: [StoryItem] = []
         // One story per source: take stories in Top Stories order and skip any whose
-        // source is already on the widget, until there are four (extra-large shows four).
+        // source is already on the widget, until there are four (the widget shows the whole rows that fit).
         var seen = Set<String>()
         let picks = top.stories.filter { seen.insert($0.outlet.lowercased()).inserted }.prefix(4)
         for (i, s) in picks.enumerated() {
@@ -88,8 +93,10 @@ private func fetchEntry() async -> SourceEntry? {
         }
         return SourceEntry(
             date: Date(),
-            title: top.fallback ? top.labels.fallback_title : top.labels.title,
-            subtitle: top.fallback ? top.labels.fallback_sub : top.labels.normal,
+            // If the server sends nothing, use bundled defaults so a widget never shows
+            // without its title and printed rule.
+            title: orDefault(top.fallback ? top.labels.fallback_title : top.labels.title, "Top Stories"),
+            subtitle: orDefault(top.fallback ? top.labels.fallback_sub : top.labels.normal, top.fallback ? "Newest first" : "Most covered today, one per source"),
             empty: top.labels.empty,
             stories: items)
     } catch {
@@ -172,7 +179,7 @@ private extension View {
         if #available(iOS 17.0, *) {
             self.containerBackground(for: .widget) { Color.bg }
         } else {
-            self.padding().background(Color.bg)
+            self.background(Color.bg)
         }
     }
 }
@@ -211,22 +218,24 @@ struct Metrics {
     let rows: Int            // most stories this size shows
     let title: CGFloat       // "Top Stories" in orange
     let mark: CGFloat        // SOURCE! at the right
-    let headline: CGFloat    // medium weight, never bold, never shrunk
-    let meta: CGFloat        // outlet line
+    let leadHeadline: CGFloat  // first story: bigger (extra-large and large only)
+    let leadThumb: CGFloat
+    let headline: CGFloat    // other stories; medium weight, never bold, never shrunk
     let thumb: CGFloat       // square picture, 0 = none on this size
+    let meta: CGFloat        // outlet line
     let rowPad: CGFloat      // space above and below each row
     let footer: CGFloat
     let twoLineFooter: Bool
     let dividers: Bool
-    // The system adds about 16 pt of margin. The comps are tighter, so pull in by these amounts.
-    let pullTop: CGFloat
-    let pullBottom: CGFloat
-    let pullSide: CGFloat
+    // Explicit padding (the system margins are switched off). Comp values.
+    let padTop: CGFloat
+    let padBottom: CGFloat
+    let padSide: CGFloat
 
-    static let extraLarge = Metrics(rows: 4, title: 30, mark: 13, headline: 18, meta: 12, thumb: 100, rowPad: 10, footer: 11, twoLineFooter: false, dividers: true, pullTop: 2, pullBottom: 4, pullSide: 0)
-    static let large      = Metrics(rows: 2, title: 26, mark: 13, headline: 18, meta: 12, thumb: 96,  rowPad: 10, footer: 11, twoLineFooter: false, dividers: true, pullTop: 4, pullBottom: 6, pullSide: 0)
-    static let medium     = Metrics(rows: 1, title: 14, mark: 11, headline: 17, meta: 12, thumb: 76,  rowPad: 3,  footer: 10, twoLineFooter: false, dividers: true, pullTop: 6, pullBottom: 8, pullSide: 0)
-    static let small      = Metrics(rows: 1, title: 14, mark: 10, headline: 14, meta: 11, thumb: 0,   rowPad: 0,  footer: 10, twoLineFooter: true,  dividers: false, pullTop: 4, pullBottom: 6, pullSide: 4)
+    static let extraLarge = Metrics(rows: 3, title: 30, mark: 13, leadHeadline: 22, leadThumb: 132, headline: 18, thumb: 100, meta: 12, rowPad: 12, footer: 11, twoLineFooter: false, dividers: true,  padTop: 14, padBottom: 12, padSide: 16)
+    static let large      = Metrics(rows: 2, title: 26, mark: 13, leadHeadline: 22, leadThumb: 120, headline: 18, thumb: 80,  meta: 12, rowPad: 10, footer: 11, twoLineFooter: false, dividers: true,  padTop: 12, padBottom: 10, padSide: 16)
+    static let medium     = Metrics(rows: 1, title: 14, mark: 11, leadHeadline: 17, leadThumb: 76,  headline: 17, thumb: 76,  meta: 12, rowPad: 3,  footer: 10, twoLineFooter: false, dividers: true,  padTop: 10, padBottom: 8,  padSide: 16)
+    static let small      = Metrics(rows: 1, title: 14, mark: 10, leadHeadline: 14, leadThumb: 0,   headline: 14, thumb: 0,   meta: 11, rowPad: 0,  footer: 10, twoLineFooter: true,  dividers: false, padTop: 12, padBottom: 10, padSide: 12)
 }
 
 // Metadata line: "Outlet · +N · 52m". Truncation order: drop "+N" first, then cut the
@@ -338,6 +347,7 @@ struct StoryRow: View {
     let item: StoryItem
     let now: Date
     let m: Metrics
+    let lead: Bool
     let lines: Int
     private var label: String {
         var parts = [item.outlet]
@@ -352,13 +362,13 @@ struct StoryRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     SourceLine(item: item, now: now, size: m.meta)
                     Text(item.headline)
-                        .font(.system(size: m.headline, weight: .medium))
+                        .font(.system(size: lead ? m.leadHeadline : m.headline, weight: .medium))
                         .foregroundColor(.ink)
                         .lineLimit(lines)
                         .multilineTextAlignment(.leading)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Thumb(item: item, size: m.thumb)
+                Thumb(item: item, size: lead ? m.leadThumb : m.thumb)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -374,8 +384,9 @@ struct WidgetBody: View {
     let entry: SourceEntry
     let m: Metrics
 
+    // rows: how many stories; leadLines: lines for the first story; restLines: for the others.
     @ViewBuilder
-    private func version(rows: Int, lines: Int) -> some View {
+    private func version(rows: Int, leadLines: Int, restLines: Int) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Header(title: entry.title, m: m)
             if entry.stories.isEmpty {
@@ -383,7 +394,8 @@ struct WidgetBody: View {
             } else {
                 ForEach(Array(entry.stories.prefix(rows).enumerated()), id: \.element.id) { pair in
                     if m.dividers { Rectangle().fill(Color.ink.opacity(0.2)).frame(height: 0.5) }
-                    StoryRow(item: pair.element, now: entry.date, m: m, lines: lines)
+                    StoryRow(item: pair.element, now: entry.date, m: m,
+                             lead: pair.offset == 0, lines: pair.offset == 0 ? leadLines : restLines)
                         .padding(.vertical, m.rowPad)
                 }
             }
@@ -394,37 +406,54 @@ struct WidgetBody: View {
     }
 
     var body: some View {
-        // Each size lists its versions explicitly (no `if` inside ViewThatFits, which would
-        // make SwiftUI treat them as one child).
+        // Whole rows only, never clipped. Each size lists its versions from fullest to
+        // smallest and SwiftUI uses the first that fits: first the lead drops from 5 lines
+        // to 4, then rows drop, then lines. (No `if` inside ViewThatFits: that would make
+        // SwiftUI treat the versions as one child.)
         Group {
             switch m.rows {
-            case 4:
+            case 3:
                 ViewThatFits(in: .vertical) {
-                    version(rows: 4, lines: 4)
-                    version(rows: 3, lines: 4)
-                    version(rows: 2, lines: 4)
-                    version(rows: 1, lines: 4)
-                    version(rows: 1, lines: 3)
-                    version(rows: 1, lines: 2)
+                    version(rows: 3, leadLines: 5, restLines: 4)
+                    version(rows: 3, leadLines: 4, restLines: 4)
+                    version(rows: 2, leadLines: 5, restLines: 4)
+                    version(rows: 2, leadLines: 4, restLines: 4)
+                    version(rows: 1, leadLines: 5, restLines: 4)
+                    version(rows: 1, leadLines: 4, restLines: 4)
+                    version(rows: 1, leadLines: 3, restLines: 3)
+                    version(rows: 1, leadLines: 2, restLines: 2)
                 }
             case 2:
                 ViewThatFits(in: .vertical) {
-                    version(rows: 2, lines: 4)
-                    version(rows: 1, lines: 4)
-                    version(rows: 1, lines: 3)
-                    version(rows: 1, lines: 2)
+                    version(rows: 2, leadLines: 5, restLines: 3)
+                    version(rows: 2, leadLines: 4, restLines: 3)
+                    version(rows: 2, leadLines: 4, restLines: 2)
+                    version(rows: 1, leadLines: 5, restLines: 3)
+                    version(rows: 1, leadLines: 4, restLines: 3)
+                    version(rows: 1, leadLines: 3, restLines: 3)
+                    version(rows: 1, leadLines: 2, restLines: 2)
                 }
             default:
                 ViewThatFits(in: .vertical) {
-                    version(rows: 1, lines: 4)
-                    version(rows: 1, lines: 3)
-                    version(rows: 1, lines: 2)
+                    version(rows: 1, leadLines: 4, restLines: 4)
+                    version(rows: 1, leadLines: 3, restLines: 3)
+                    version(rows: 1, leadLines: 2, restLines: 2)
                 }
             }
         }
-        .padding(EdgeInsets(top: -m.pullTop, leading: -m.pullSide, bottom: -m.pullBottom, trailing: -m.pullSide))
+        .padding(EdgeInsets(top: m.padTop, leading: m.padSide, bottom: m.padBottom, trailing: m.padSide))
+        .modifier(ShowSampleWhenPlaceholder())
         .widgetURL(URL(string: "source://read?top=1"))
         .sourceBackground()
+    }
+}
+
+// In the widget gallery the system draws the preview "redacted" (gray bars and a gray
+// picture glyph). Opt out so the gallery shows our own sample art and text.
+struct ShowSampleWhenPlaceholder: ViewModifier {
+    @Environment(\.redactionReasons) private var reasons
+    func body(content: Content) -> some View {
+        if reasons.contains(.placeholder) { content.unredacted() } else { content }
     }
 }
 
@@ -468,6 +497,17 @@ private func widgetFamilies() -> [WidgetFamily] {
     return f
 }
 
+extension WidgetConfiguration {
+    // iOS 17+ adds 16 pt of margin by default. We set our own padding from the comps.
+    func contentMarginsDisabledIfAvailable() -> some WidgetConfiguration {
+        if #available(iOSApplicationExtension 17.0, *) {
+            return self.contentMarginsDisabled()
+        } else {
+            return self
+        }
+    }
+}
+
 struct SourceTopWidget: Widget {
     let kind = "SourceTopWidget"
     var body: some WidgetConfiguration {
@@ -477,5 +517,6 @@ struct SourceTopWidget: Widget {
         .configurationDisplayName("Top Stories")
         .description("The day's top stories, one per source. Tap a story to open it in the app.")
         .supportedFamilies(widgetFamilies())
+        .contentMarginsDisabledIfAvailable()
     }
 }
