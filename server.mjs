@@ -6162,7 +6162,7 @@ app.get("/api/widget/top", async (req, res) => {
   try {
     if (!widgetTopCache || Date.now() - widgetTopCache.ts > WIDGET_CACHE_TTL_MS) {
       const rows = await getWireBaseRows();
-      const top = buildWidgetTop(rows, { defaultMutes: SERVER_DEFAULT_MUTES });
+      const top = buildWidgetTop(rows, { defaultMutes: SERVER_DEFAULT_MUTES, max: 8 });
       // Every story that has a REAL picture gets a thumbnail, served from this server
       // (resized, cached) so outlets never see a reader's IP address. A logo, app icon or
       // the Google News icon must never stand in for a story picture, and neither may one
@@ -6184,7 +6184,7 @@ app.get("/api/widget/top", async (req, res) => {
       widgetTopCache = { ts: Date.now(), body: { updated: new Date().toISOString(), rule: top.rule, fallback: top.fallback, labels: WIDGET_LABELS, stories }, imageById };
     }
     const base = widgetBase(req);
-    const n = Math.min(5, Math.max(1, parseInt(req.query.n, 10) || 3));
+    const n = Math.min(8, Math.max(1, parseInt(req.query.n, 10) || 3));
     const body = { ...widgetTopCache.body, stories: widgetTopCache.body.stories.slice(0, n).map(s => ({ ...s, thumb: s.thumb ? base + s.thumb : null, hero: s.hero ? base + s.hero : null })) };
     res.set("Cache-Control", "public, max-age=300");
     res.json(body);

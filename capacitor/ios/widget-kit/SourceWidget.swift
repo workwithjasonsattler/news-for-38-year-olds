@@ -170,9 +170,9 @@ private func fetchFresh(timeout: TimeInterval = 15) async -> (Snapshot, [String:
         guard (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         let top = try JSONDecoder().decode(APITop.self, from: data)
 
-        // One story per source: first three distinct outlets, in the server's order.
+        // One story per source: first five distinct outlets (Small/Medium show 1, Large 3, Extra Large 5), in the server's order.
         var seen = Set<String>()
-        let picks = top.stories.filter { seen.insert($0.outlet.lowercased()).inserted }.prefix(3)
+        let picks = top.stories.filter { seen.insert($0.outlet.lowercased()).inserted }.prefix(5)
 
         // Pictures are fetched side by side so a slow one does not hold up the others.
         let list = Array(picks)
@@ -504,6 +504,7 @@ private func footerText(_ e: SourceEntry) -> String {
 
 struct LargeView: View {
     let entry: SourceEntry
+    var maxStories: Int = 3
 
     /// Heights planned to the real widget size. The lead takes what the two compact rows leave,
     /// up to leadMax (6 lines on a tall phone, 5 on a short one). Rows grow only when the lead is capped.
@@ -533,7 +534,7 @@ struct LargeView: View {
             let avail = geo.size.height - L.chrome
             let s = entry.snapshot
             let now = entry.date
-            let plan = Self.plan(count: min(3, s.stories.count), space: avail)
+            let plan = Self.plan(count: min(maxStories, s.stories.count), space: avail)
             let shown = Array(s.stories.prefix(plan.n))
 
             VStack(spacing: 0) {
@@ -642,6 +643,7 @@ struct EntryView: View {
             switch family {
             case .systemSmall: SmallView(entry: entry)
             case .systemMedium: MediumView(entry: entry)
+            case .systemExtraLarge: LargeView(entry: entry, maxStories: 5)   // iOS 27 full-page size
             default: LargeView(entry: entry)
             }
         }
@@ -685,7 +687,7 @@ struct SourceTopStoriesWidget: Widget {
         }
         .configurationDisplayName("Top Stories")
         .description("The day's top stories, one per source. Tap a story to open it in the app.")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
         .marginsOffIfAvailable()
     }
 }
