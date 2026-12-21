@@ -22,6 +22,8 @@ private enum L {
     static let rowPic: CGFloat = 68
     static let picRadius: CGFloat = 10
     static let picGap: CGFloat = 12
+    static let featuredMin: CGFloat = 124   // 4-line headline + outlet line still fits
+    static let rowMin: CGFloat = 72
     static let textVPad: CGFloat = 3        // text may use the row height minus this, top and bottom
     static var chrome: CGFloat { top + header + footer + bottom }
 }
@@ -300,16 +302,28 @@ private struct Meta: View {
     let story: Story
     let now: Date
 
-    private var line: Text {
-        var rest = ""
-        if story.others > 0 { rest += "+\(story.others)" }
-        if let a = shortAge(story.published, now: now) { rest += (rest.isEmpty ? "" : " \u{00B7} ") + a }
-        let outlet = Text(story.outlet).font(.system(size: 12, weight: .semibold)).foregroundColor(.ink)
-        if rest.isEmpty { return outlet }
-        return outlet + Text("  " + rest).font(.system(size: 12)).foregroundColor(.inkSoft)
+    private var rest: String {
+        var r = ""
+        if story.others > 0 { r += "+\(story.others)" }
+        if let a = shortAge(story.published, now: now) { r += (r.isEmpty ? "" : " \u{00B7} ") + a }
+        return r
     }
 
-    var body: some View { line.lineLimit(1) }
+    var body: some View {
+        HStack(spacing: 5) {
+            Text(story.outlet)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(.ink)
+                .lineLimit(1)
+            if !rest.isEmpty {
+                Text(rest)
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundColor(.inkSoft)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+        }
+    }
 }
 
 private struct Pic: View {
@@ -329,9 +343,8 @@ private struct StoryRow: View {
     let image: UIImage?
     let now: Date
     let featured: Bool
-
-    private var height: CGFloat { featured ? L.featured : L.row }
-    private var picSize: CGFloat { featured ? L.featuredPic : L.rowPic }
+    let height: CGFloat
+    let picSize: CGFloat
     private var fontSize: CGFloat { featured ? 22 : 16 }
 
     // Headline limited to n lines, text block measured at its natural height.
@@ -438,9 +451,10 @@ struct LargeView: View {
             let avail = geo.size.height - L.chrome
             let s = entry.snapshot
             let now = entry.date
-            // Whole rows only: featured always (if any story), then rows 2 and 3 only if they fit.
-            let fit: Int = avail >= L.featured + 2 * L.row ? 3 : (avail >= L.featured + L.row ? 2 : 1)
-            let shown = Array(s.stories.prefix(min(fit, 3)))
+            // Plan the heights to the real widget size. Shrink the featured row first (down to featuredMin),
+            // then the other rows (down to rowMin). Drop a row only if even that does not fit. Never clip.
+            let plan = Self.plan(count: min(3, s.stories.count), space: avail)
+            let shown = Array(s.stories.prefix(plan.n))
 
             VStack(spacing: 0) {
                 Link(destination: readURL) { Header(title: s.title) }
@@ -449,7 +463,9 @@ struct LargeView: View {
                 if entry.state == .stories {
                     ForEach(Array(shown.enumerated()), id: \.element.id) { i, st in
                         Link(destination: storyURL(st.id)) {
-                            StoryRow(story: st, image: st.imageFile.flatMap { entry.images[$0] }, now: now, featured: i == 0)
+                            StoryRow(story: st, image: st.imageFile.flatMap { entry.images[$0] }, now: now, featured: i == 0,
+                                     height: i == 0 ? plan.f : plan.r,
+                                     picSize: i == 0 ? min(L.featuredPic, plan.f - 8) : min(L.rowPic, plan.r - 8))
                         }
                         .overlay(alignment: .top) { Hairline() }
                     }
@@ -468,6 +484,23 @@ struct LargeView: View {
         .redacted(reason: entry.isPlaceholder ? .placeholder : [])
         .widgetBackground()
         .widgetURL(readURL)
+    }
+
+    static func plan(count: Int, space: CGFloat) -> (n: Int, f: CGFloat, r: CGFloat) {
+        var n = max(1, count)
+        while n >= 1 {
+            if n == 1 {
+                if space >= L.featuredMin { return (1, min(L.featured, space), L.row) }
+            } else {
+                let rows = CGFloat(n - 1)
+                let f = min(L.featured, space - rows * L.row)
+                if f >= L.featuredMin { return (n, f, L.row) }
+                let r = (space - L.featuredMin) / rows
+                if r >= L.rowMin { return (n, L.featuredMin, min(L.row, r)) }
+            }
+            n -= 1
+        }
+        return (1, L.featuredMin, L.row)
     }
 
     private func footerText(_ s: Snapshot, now: Date) -> String {
