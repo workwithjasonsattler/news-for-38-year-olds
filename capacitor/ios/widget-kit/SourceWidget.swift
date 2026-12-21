@@ -11,29 +11,45 @@ private let endpoint = URL(string: "https://news-for-38-year-olds.onrender.com/a
 // MARK: - Layout constants (change here, nowhere else)
 
 private enum L {
+    // Large
     static let side: CGFloat = 16
     static let top: CGFloat = 14
     static let bottom: CGFloat = 14
     static let header: CGFloat = 30
-    static let featured: CGFloat = 144
-    static let row: CGFloat = 81
     static let footer: CGFloat = 17
-    static let featuredPic: CGFloat = 120
+    static let leadMax: CGFloat = 190       // lead story never taller than this
+    static let leadMin: CGFloat = 124       // 4-line headline + outlet line still fits
+    static let rowBase: CGFloat = 64        // compact rows: outlet line + 2-line headline
+    static let rowMax: CGFloat = 81         // rows grow to this (3-line headline) when there is room
+    static let rowMin: CGFloat = 60
+    static let leadPic: CGFloat = 100
     static let rowPic: CGFloat = 68
     static let picRadius: CGFloat = 10
     static let picGap: CGFloat = 12
-    static let featuredMin: CGFloat = 124   // 4-line headline + outlet line still fits
-    static let rowMin: CGFloat = 72
-    static let textVPad: CGFloat = 3        // text may use the row height minus this, top and bottom
+    static let textVPad: CGFloat = 3
     static var chrome: CGFloat { top + header + footer + bottom }
+    // Medium
+    static let mTop: CGFloat = 12, mBottom: CGFloat = 12, mHeader: CGFloat = 22, mFooter: CGFloat = 14
+    static var mChrome: CGFloat { mTop + mHeader + mFooter + mBottom }
+    static let mPic: CGFloat = 84
+    // Small
+    static let sPad: CGFloat = 14
 }
 
 // MARK: - Look
 
+private func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
+    Color(UIColor { tc in
+        let v = tc.userInterfaceStyle == .dark ? dark : light
+        return UIColor(red: CGFloat((v >> 16) & 255) / 255, green: CGFloat((v >> 8) & 255) / 255,
+                       blue: CGFloat(v & 255) / 255, alpha: 1)
+    })
+}
+
 private extension Color {
-    static let ink = Color(red: 0.078, green: 0.086, blue: 0.106)      // #14161B
-    static let inkSoft = Color(red: 0.333, green: 0.341, blue: 0.369)   // #55575E
-    static let paper = Color(red: 0.953, green: 0.941, blue: 0.910)     // #F3F0E8
+    static let ink = adaptive(0x14161B, 0xF3F0E8)        // text: ink on white, paper-white on ink
+    static let inkSoft = adaptive(0x55575E, 0xB4B2A9)    // secondary text
+    static let surface = adaptive(0xFFFFFF, 0x14161B)    // widget background
     static let signal = Color(red: 1.0, green: 0.243, blue: 0.114)      // #FF3E1D
 }
 
@@ -321,6 +337,12 @@ private let readURL = URL(string: "source://read?top=1")!
 
 // MARK: - Views
 
+private enum Kind {
+    case lead, leadMedium, row
+    var size: CGFloat { switch self { case .lead: return 22; case .leadMedium: return 19; case .row: return 15 } }
+    var weight: Font.Weight { self == .row ? .medium : .semibold }
+}
+
 private struct Meta: View {
     let story: Story
     let now: Date
@@ -365,17 +387,16 @@ private struct StoryRow: View {
     let story: Story
     let image: UIImage?
     let now: Date
-    let featured: Bool
+    let kind: Kind
     let height: CGFloat
     let picSize: CGFloat
-    private var fontSize: CGFloat { featured ? 22 : 16 }
 
-    // Headline limited to n lines, text block measured at its natural height.
+    // Headline limited to n lines, measured at its natural height.
     private func block(_ n: Int) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Meta(story: story, now: now)
             Text(story.headline)
-                .font(.system(size: fontSize, weight: .medium))
+                .font(.system(size: kind.size, weight: kind.weight))
                 .foregroundColor(.ink)
                 .lineLimit(n)
                 .fixedSize(horizontal: false, vertical: true)
@@ -385,22 +406,19 @@ private struct StoryRow: View {
 
     // Try the most lines first; fall to fewer so the row is never clipped.
     @ViewBuilder private var fitted: some View {
-        if featured {
-            ViewThatFits(in: .vertical) { block(5); block(4); block(3); block(2) }
-        } else {
+        switch kind {
+        case .lead, .leadMedium:
+            ViewThatFits(in: .vertical) { block(6); block(5); block(4); block(3); block(2) }
+        case .row:
             ViewThatFits(in: .vertical) { block(3); block(2) }
         }
     }
 
-    private var text: some View {
-        fitted
-            .padding(.vertical, L.textVPad)
-            .frame(maxHeight: .infinity, alignment: .top)
-    }
-
     var body: some View {
         HStack(alignment: .center, spacing: L.picGap) {
-            text
+            fitted
+                .padding(.vertical, L.textVPad)
+                .frame(maxHeight: .infinity, alignment: .top)
             if let img = image { Pic(image: img, size: picSize) }
         }
         .frame(height: height)
@@ -424,31 +442,36 @@ private struct Hairline: View {
 
 private struct Header: View {
     let title: String
+    var titleSize: CGFloat = 24
+    var markSize: CGFloat = 12
+    var height: CGFloat = L.header
     var body: some View {
         HStack(alignment: .center) {
             Text(title)
-                .font(.system(size: 24, weight: .bold))
-                .foregroundColor(.signal)       // large bold only: orange is 3.1:1 on paper
+                .font(.system(size: titleSize, weight: .bold))
+                .foregroundColor(.signal)       // large bold only: orange on white is about 3.2:1
                 .lineLimit(1)
                 .minimumScaleFactor(0.9)
             Spacer(minLength: 8)
-            (Text("SOURCE").font(.system(size: 12, weight: .semibold)).foregroundColor(.ink)
-             + Text("!").font(.system(size: 12, weight: .semibold)).foregroundColor(.signal))
+            (Text("SOURCE").font(.system(size: markSize, weight: .semibold)).foregroundColor(.ink)
+             + Text("!").font(.system(size: markSize, weight: .semibold)).foregroundColor(.signal))
                 .accessibilityLabel("SOURCE!")
         }
-        .frame(height: L.header)
+        .frame(height: height)
     }
 }
 
 private struct Footer: View {
     let text: String
+    var size: CGFloat = 10
+    var height: CGFloat = L.footer
     var body: some View {
         Text(text)
-            .font(.system(size: 10))
+            .font(.system(size: size))
             .foregroundColor(.inkSoft)
             .lineLimit(1)
-            .minimumScaleFactor(0.85)
-            .frame(height: L.footer, alignment: .center)
+            .minimumScaleFactor(0.8)
+            .frame(height: height, alignment: .center)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -456,26 +479,60 @@ private struct Footer: View {
 private struct Message: View {
     let line1: String
     let line2: String
+    var compact = false
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(line1).font(.system(size: 17, weight: .semibold)).foregroundColor(.ink)
-            Text(line2).font(.system(size: 13)).foregroundColor(.inkSoft)
+            Text(line1).font(.system(size: compact ? 14 : 17, weight: .semibold)).foregroundColor(.ink)
+            Text(line2).font(.system(size: compact ? 11 : 13)).foregroundColor(.inkSoft)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .padding(.top, 14)
+        .padding(.top, compact ? 6 : 14)
     }
 }
 
+private func messageLines(_ state: EntryState) -> (String, String) {
+    state == .empty ? ("No top stories yet.", "Open SOURCE! to choose sources.")
+                    : ("Can't reach SOURCE! right now.", "Open SOURCE! to try again.")
+}
+
+private func footerText(_ e: SourceEntry) -> String {
+    if e.state == .offlineNoCache { return "Not updated yet" }
+    return "\(e.snapshot.rule) \u{00B7} \(updatedText(e.snapshot.fetchedAt, now: e.date))"
+}
+
+// MARK: Large: the lead story is the point; two compact stories under it
+
 struct LargeView: View {
     let entry: SourceEntry
+
+    /// Heights planned to the real widget size. The lead takes what the two compact rows leave,
+    /// up to leadMax (6 lines on a tall phone, 5 on a short one). Rows grow only when the lead is capped.
+    /// A row is dropped only if even the minimums do not fit. Nothing is clipped.
+    static func plan(count: Int, space: CGFloat) -> (n: Int, f: CGFloat, r: CGFloat) {
+        var n = max(1, count)
+        while n >= 1 {
+            if n == 1 {
+                if space >= L.leadMin { return (1, min(L.leadMax, space), L.rowBase) }
+            } else {
+                let rows = CGFloat(n - 1)
+                let f = min(L.leadMax, space - rows * L.rowBase)
+                if f >= L.leadMin {
+                    let extra = space - f - rows * L.rowBase
+                    return (n, f, min(L.rowMax, L.rowBase + max(0, extra) / rows))
+                }
+                let r = (space - L.leadMin) / rows
+                if r >= L.rowMin { return (n, L.leadMin, r) }
+            }
+            n -= 1
+        }
+        return (1, L.leadMin, L.rowBase)
+    }
 
     var body: some View {
         GeometryReader { geo in
             let avail = geo.size.height - L.chrome
             let s = entry.snapshot
             let now = entry.date
-            // Plan the heights to the real widget size. Shrink the featured row first (down to featuredMin),
-            // then the other rows (down to rowMin). Drop a row only if even that does not fit. Never clip.
             let plan = Self.plan(count: min(3, s.stories.count), space: avail)
             let shown = Array(s.stories.prefix(plan.n))
 
@@ -486,59 +543,120 @@ struct LargeView: View {
                 if entry.state == .stories {
                     ForEach(Array(shown.enumerated()), id: \.element.id) { i, st in
                         Link(destination: storyURL(st.id)) {
-                            StoryRow(story: st, image: st.imageFile.flatMap { entry.images[$0] }, now: now, featured: i == 0,
+                            StoryRow(story: st, image: st.imageFile.flatMap { entry.images[$0] }, now: now,
+                                     kind: i == 0 ? .lead : .row,
                                      height: i == 0 ? plan.f : plan.r,
-                                     picSize: i == 0 ? min(L.featuredPic, plan.f - 8) : min(L.rowPic, plan.r - 8))
+                                     picSize: i == 0 ? min(L.leadPic, plan.f - 8) : min(L.rowPic, plan.r - 8))
                         }
                         .overlay(alignment: .top) { Hairline() }
                     }
-                } else if entry.state == .empty {
-                    Message(line1: "No top stories yet.", line2: "Open SOURCE! to choose sources.")
                 } else {
-                    Message(line1: "Can't reach SOURCE! right now.", line2: "Open SOURCE! to try again.")
+                    let m = messageLines(entry.state)
+                    Message(line1: m.0, line2: m.1)
                 }
 
                 Spacer(minLength: 0)
-                Footer(text: footerText(s, now: now))
+                Footer(text: footerText(entry))
                     .padding(.bottom, L.bottom)
             }
             .padding(.horizontal, L.side)
         }
-        .redacted(reason: entry.isPlaceholder ? .placeholder : [])
-        .widgetBackground()
         .widgetURL(readURL)
     }
+}
 
-    static func plan(count: Int, space: CGFloat) -> (n: Int, f: CGFloat, r: CGFloat) {
-        var n = max(1, count)
-        while n >= 1 {
-            if n == 1 {
-                if space >= L.featuredMin { return (1, min(L.featured, space), L.row) }
-            } else {
-                let rows = CGFloat(n - 1)
-                let f = min(L.featured, space - rows * L.row)
-                if f >= L.featuredMin { return (n, f, L.row) }
-                let r = (space - L.featuredMin) / rows
-                if r >= L.rowMin { return (n, L.featuredMin, min(L.row, r)) }
+// MARK: Medium: the lead story, nothing else
+
+struct MediumView: View {
+    let entry: SourceEntry
+    var body: some View {
+        GeometryReader { geo in
+            let s = entry.snapshot
+            let space = max(60, geo.size.height - L.mChrome)
+            VStack(spacing: 0) {
+                Link(destination: readURL) { Header(title: s.title, titleSize: 17, markSize: 11, height: L.mHeader) }
+                    .padding(.top, L.mTop)
+                if entry.state == .stories, let st = s.stories.first {
+                    Link(destination: storyURL(st.id)) {
+                        StoryRow(story: st, image: st.imageFile.flatMap { entry.images[$0] }, now: entry.date,
+                                 kind: .leadMedium, height: space, picSize: min(L.mPic, space - 6))
+                    }
+                } else {
+                    let m = messageLines(entry.state)
+                    Message(line1: m.0, line2: m.1, compact: true)
+                }
+                Spacer(minLength: 0)
+                Footer(text: footerText(entry), size: 9.5, height: L.mFooter)
+                    .padding(.bottom, L.mBottom)
             }
-            n -= 1
+            .padding(.horizontal, L.side)
         }
-        return (1, L.featuredMin, L.row)
+        .widgetURL(readURL)
+    }
+}
+
+// MARK: Small: the lead headline, as large as it fits
+
+struct SmallView: View {
+    let entry: SourceEntry
+
+    private func headline(_ t: String, _ n: Int) -> some View {
+        Text(t).font(.system(size: 16, weight: .semibold)).foregroundColor(.ink)
+            .lineLimit(n).fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
-    private func footerText(_ s: Snapshot, now: Date) -> String {
-        if entry.state == .offlineNoCache { return "Not updated yet" }
-        return "\(s.rule) \u{00B7} \(updatedText(s.fetchedAt, now: now))"
+    var body: some View {
+        let s = entry.snapshot
+        let lead = entry.state == .stories ? s.stories.first : nil
+        VStack(alignment: .leading, spacing: 4) {
+            Text(s.title).font(.system(size: 13, weight: .bold)).foregroundColor(.signal).lineLimit(1)
+            if let st = lead {
+                Meta(story: st, now: entry.date)
+                ViewThatFits(in: .vertical) {
+                    headline(st.headline, 6); headline(st.headline, 5); headline(st.headline, 4)
+                    headline(st.headline, 3); headline(st.headline, 2)
+                }
+                .frame(maxHeight: .infinity, alignment: .top)
+                .accessibilityLabel("\(st.headline). \(st.outlet).")
+            } else {
+                let m = messageLines(entry.state)
+                Message(line1: m.0, line2: m.1, compact: true)
+            }
+            Text(entry.state == .offlineNoCache ? "Not updated yet" : updatedText(s.fetchedAt, now: entry.date))
+                .font(.system(size: 9)).foregroundColor(.inkSoft).lineLimit(1)
+        }
+        .padding(L.sPad)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .widgetURL(lead.map { storyURL($0.id) } ?? readURL)
+    }
+}
+
+// MARK: Entry view
+
+struct EntryView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: SourceEntry
+    var body: some View {
+        Group {
+            switch family {
+            case .systemSmall: SmallView(entry: entry)
+            case .systemMedium: MediumView(entry: entry)
+            default: LargeView(entry: entry)
+            }
+        }
+        .redacted(reason: entry.isPlaceholder ? .placeholder : [])
+        .widgetBackground()
     }
 }
 
 private extension View {
-    // Paper in light and dark (dark mode is not designed yet; see spec section 9).
+    // White in light mode, ink in dark mode.
     @ViewBuilder func widgetBackground() -> some View {
         if #available(iOS 17.0, *) {
-            self.containerBackground(for: .widget) { Color.paper }
+            self.containerBackground(for: .widget) { Color.surface }
         } else {
-            self.background(Color.paper)
+            self.background(Color.surface)
         }
     }
 }
@@ -551,7 +669,7 @@ struct SourceWidgetBundle: WidgetBundle {
 }
 
 extension WidgetConfiguration {
-    // iOS 17 adds 16 pt of margin by default. The spec sets padding explicitly.
+    // iOS 17 adds 16 pt of margin by default. Padding is set explicitly.
     func marginsOffIfAvailable() -> some WidgetConfiguration {
         if #available(iOSApplicationExtension 17.0, *) { return self.contentMarginsDisabled() }
         return self
@@ -559,15 +677,15 @@ extension WidgetConfiguration {
 }
 
 struct SourceTopStoriesWidget: Widget {
-    // New kind so an old widget on a test phone does not collide with this one.
-    let kind = "SourceTopStoriesLarge"
+    // New kind (three sizes now): remove the old test widget and add this one.
+    let kind = "SourceTopStories"
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: Provider()) { entry in
-            LargeView(entry: entry)
+            EntryView(entry: entry)
         }
         .configurationDisplayName("Top Stories")
         .description("The day's top stories, one per source. Tap a story to open it in the app.")
-        .supportedFamilies([.systemLarge])
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
         .marginsOffIfAvailable()
     }
 }

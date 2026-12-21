@@ -51,3 +51,9 @@ To install it: delete the old SourceWidget.swift from the widget group (Move to
 Trash), drag this one in from capacitor/ios/widget-kit/, tick only the widget
 extension, choose Don't Create on the bridging header prompt, Play, then remove
 the old widget from the simulator home screen and add the new one.
+
+## Dec 21: three sizes, white/ink background
+One widget (kind `SourceTopStories`), families Small, Medium and Large. The lead story leads at every size.
+Large: lead story up to 6 lines (5 on shorter phones) plus two compact stories. Medium: the lead story only.
+Small: the lead headline as large as it fits, with Updated time. Background is white in light mode and ink in dark mode.
+The old kinds (`SourceTopStoriesLarge`) are gone: remove the old widget from the home screen and add this one.
