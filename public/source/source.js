@@ -536,7 +536,7 @@
     if (!d.is_video) return "";
     const url = d.tip_url || d.subscribe_url;
     const support = url
-      ? `<a class="video-support-btn" href="${escapeHtml(url)}" target="_blank" rel="noopener">💛 Support</a>`
+      ? `<a class="video-support-btn" href="${escapeHtml(url)}" target="_blank" rel="noopener">Support</a>`
       : "";
     return `<div class="video-band">${saveButton(d)}${videoShareButton(d)}${support}</div>`;
   }
@@ -544,7 +544,7 @@
   // Bottom action row for every card shape. Videos get Save/Support in the
   // top band instead, so only the Follow control stays down here.
   function cardActionsHtml(d, withShare) {
-    if (d.is_podcast) return `${tipSubscribeBadge(d)}${saveButton(d)}${withShare ? storyShareButton(d) : ""}${tuneButton(d, "video-tune")}`;
+    if (d.is_podcast) return `${saveButton(d)}${withShare ? storyShareButton(d) : ""}${tuneButton(d, "video-tune")}`;
     return d.is_video ? tuneButton(d, "video-tune") : `${tipSubscribeBadge(d)}${sprayAddButton(d)}${saveButton(d)}${withShare ? storyShareButton(d) : ""}${tuneButton(d)}`;
   }
 
@@ -591,7 +591,7 @@
   function tipSubscribeBadge(d) {
     const info = tipSubscribeInfo(d);
     if (!info) return "";
-    return `<a class="tip-badge" href="${escapeHtml(info.url)}" target="_blank" rel="noopener">💛 ${escapeHtml(info.label)}</a>`;
+    return `<a class="tip-badge" href="${escapeHtml(info.url)}" target="_blank" rel="noopener">${escapeHtml(info.label)}</a>`;
   }
 
   // Resolves a dispatch back to a source an RSS Pack can actually hold. Custom
@@ -723,7 +723,7 @@
   function tipSubscribeButton(d) {
     const info = tipSubscribeInfo(d);
     if (!info) return "";
-    return `<a class="btn tip-btn" href="${escapeHtml(info.url)}" target="_blank" rel="noopener">💛 ${escapeHtml(info.label)}</a>`;
+    return `<a class="btn tip-btn" href="${escapeHtml(info.url)}" target="_blank" rel="noopener">${escapeHtml(info.label)}</a>`;
   }
 
   // Share — deliberately lives ONLY in the reader pane, never on a card.
@@ -1334,6 +1334,7 @@
       const k = btn.dataset.vpill;
       if (k === videosPill) return;
       videosPill = k;
+      podFilter = null;
       videoTopShown = false;
       window.scrollTo(0, 0);
       renderVideos();
@@ -1358,18 +1359,24 @@
   const POD_SEEN_KEY = "source_pod_seen";
   let podFilter = null;
   function podSeenMap() { try { const o = JSON.parse(localStorage.getItem(POD_SEEN_KEY) || "{}"); return o && typeof o === "object" ? o : {}; } catch (_) { return {}; } }
-  function podTilesHtml(list) {
+  function podTilesHtml(list, pod) {
     const seen = podSeenMap(), names = [];
     list.forEach(d => { const c = videoChannelOf(d); if (c && !names.includes(c)) names.push(c); });
-    const tiles = names.slice(0, 14).map(n => {
+    const edits = readVideoEdits();
+    const tops = names.filter(n => edits[n] === "top").slice(0, 10);
+    const shown = (tops.length ? tops : names).slice(0, 10);
+    const what = pod ? "show" : "channel", ep = pod ? "episode" : "video";
+    const tiles = shown.map(n => {
       const newest = list.find(d => videoChannelOf(d) === n);
       const fresh = newest && (Date.parse(newest.date) || 0) > (seen[n] || 0) && Object.keys(seen).length > 0;
-      return `<button type="button" class="story-tile${podFilter === n ? " is-active" : ""}" data-podshow="${escapeHtml(n)}" aria-pressed="${podFilter === n}"><span class="story-tile-box" style="background:${storyTileColor(n)}">${escapeHtml(storyInitials(n))}${fresh ? '<span class="story-dot"></span>' : ""}</span><span class="story-tile-name">${escapeHtml(n)}</span></button>`;
+      const art = pod && newest && newest.image_url ? `<img class="tile-art" src="${escapeHtml(newest.image_url)}" alt="" loading="lazy" onerror="this.remove()">` : "";
+      return `<button type="button" class="story-tile${podFilter === n ? " is-active" : ""}" data-podshow="${escapeHtml(n)}" aria-pressed="${podFilter === n}"><span class="story-tile-box" style="background:${storyTileColor(n)}">${escapeHtml(storyInitials(n))}${art}${fresh ? '<span class="story-dot"></span>' : ""}</span><span class="story-tile-name">${escapeHtml(n)}</span></button>`;
     }).join("");
+    const plus = `<button type="button" class="story-tile story-tile-add" data-tileadd="${pod ? "pod" : "vid"}" aria-label="Add a ${what}"><span class="story-tile-box story-tile-plus">+</span><span class="story-tile-name">Add</span></button>`;
     const line = podFilter
       ? `<div class="stories-filter"><span>Showing only <strong>${escapeHtml(podFilter)}</strong>, newest first.</span><button type="button" class="stories-filter-clear" data-podclear="1">Show everything</button></div>`
-      : `<div class="stories-cap">Latest episode first. A dot means a new episode since you last tapped that show.</div>`;
-    return `<div class="stories-row pod-row"><div class="stories-tiles">${tiles}</div>${line}</div>`;
+      : `<div class="stories-cap">${tops.length ? `Your top ${what}s. ` : ""}A dot on a ${what} means a new ${ep} since you last tapped it.</div>`;
+    return `<div class="stories-row pod-row"><div class="stories-tiles">${tiles}${plus}</div>${line}</div>`;
   }
   function wirePodTiles(root) {
     root.querySelectorAll("[data-podshow]").forEach(b => b.addEventListener("click", () => {
@@ -1380,6 +1387,8 @@
     }));
     const c = root.querySelector("[data-podclear]");
     if (c) c.addEventListener("click", () => { podFilter = null; renderVideos({ quiet: true }); });
+    const add = root.querySelector("[data-tileadd]");
+    if (add) add.addEventListener("click", () => { if (add.dataset.tileadd === "pod") startAddPodcast(); else startAddChannel(); });
   }
   function podDayLabel(d) {
     const t = Date.parse(d.date) || 0; if (!t) return "";
@@ -1389,6 +1398,13 @@
 
   // Podcast episode row: square cover (the episode's own artwork, else the show's initials
   // tile), show name and time, headline, and the same Save / Share / tune buttons as a card.
+  function vidItemHtml(d) {
+    const title = d.title || d.headline || "";
+    const ch = d.outlet || d.source || "";
+    const ini = `<span class="vid-thumb vid-thumb-ini" style="background:${storyTileColor(ch)}">${escapeHtml(storyInitials(ch))}</span>`;
+    const pic = d.image_url ? `<img class="vid-thumb" src="${escapeHtml(d.image_url)}" alt="" loading="lazy" onerror="this.outerHTML='<span class=&quot;vid-thumb vid-thumb-ini&quot; style=&quot;background:${storyTileColor(ch)}&quot;>${escapeHtml(storyInitials(ch))}</span>'">` : ini;
+    return `<div class="pod-item vid-item"><a class="pod-main" href="${escapeHtml(d.link || "#")}" target="_blank" rel="noopener">${pic}<span class="pod-body"><span class="pod-meta">${escapeHtml(ch)} \u00b7 ${relTime(d.date)}</span><span class="pod-title">${newDotHtml(d)}${escapeHtml(title)}</span></span></a><div class="pod-actions">${saveButton(d)}${storyShareButton(d)}${tuneButton(d, "video-tune")}</div></div>`;
+  }
   function podItemHtml(d) {
     const title = d.title || d.headline || "";
     const show = d.outlet || d.source || "";
@@ -1403,20 +1419,21 @@
     const main = document.getElementById("main");
     const keepY = quiet ? (window.scrollY || 0) : 0;
     const pod = onPodcasts();
-    if (!quiet) main.innerHTML = stateBlock({ title: pod ? "Loading Podcasts" : "Loading Videos", body: pod ? "Progressive Podcasts" : "Best of YouTube", spin: true });
+    const hasShell = !!main.querySelector(".vid-pill-row");
+    if (!quiet && !hasShell) main.innerHTML = stateBlock({ title: pod ? "Loading Podcasts" : "Loading Videos", body: pod ? "Progressive Podcasts" : "Best of YouTube", spin: true });
     try {
       const items = await fetchItemsForSprayKey(pod ? "__podcasts" : "__youtube");
       if (activeTab !== "videos") return;
-      const topBar = videosPillRowHtml() + (pod ? addPodcastBarHtml() : addChannelBarHtml());
+      const topBar = videosPillRowHtml();
+      const emptyBar = videosPillRowHtml() + (pod ? addPodcastBarHtml() : addChannelBarHtml());
       const edits = readVideoEdits();
       const sortedAll = items
         .filter(d => edits[videoChannelOf(d)] !== "hidden")
         .sort((a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0));
-      if (!pod) podFilter = null;
-      const sorted = pod && podFilter ? sortedAll.filter(d => videoChannelOf(d) === podFilter) : sortedAll;
+      const sorted = podFilter ? sortedAll.filter(d => videoChannelOf(d) === podFilter) : sortedAll;
       if (items.length === 0) {
         videoTopShown = false;
-        main.innerHTML = `<div class="source-single-col-screen">${topBar}</div>` + stateBlock({ glyph: "\u2205", title: "NO SIGNAL", body: pod ? "No episodes available right now." : "No videos available right now." });
+        main.innerHTML = `<div class="source-single-col-screen">${emptyBar}</div>` + stateBlock({ glyph: "\u2205", title: "NO SIGNAL", body: pod ? "No episodes available right now." : "No videos available right now." });
         wireAddChannelBar(main); wireVideosPills(main);
         refreshFeedCaption();
         return;
@@ -1449,14 +1466,14 @@
       let n = 0;
       const html = entries.map(e => {
         if (e.role === "group") return relGroupHtml(e);
-        const card = pod ? podItemHtml(e.d) : renderDispatchCard(e.d, false, n++ === 0, null);
+        const card = pod ? podItemHtml(e.d) : (n++ === 0 ? renderDispatchCard(e.d, false, true, null) : vidItemHtml(e.d));
         if (e.role === "folded") return foldItemHtml(e, card);
         return e.role === "head" ? card + foldToggleHtml(e) : card;
       }).join("");
-      main.innerHTML = `<div class="source-single-col-screen">${topBar}${pod ? podTilesHtml(sortedAll) : ""}${html}</div>`;
+      main.innerHTML = `<div class="source-single-col-screen">${topBar}${podTilesHtml(sortedAll, pod)}${html}</div>`;
       wireAddChannelBar(main);
       wireVideosPills(main);
-      if (pod) wirePodTiles(main);
+      wirePodTiles(main);
       wireSaveButtons(main);
       wireVideoShareButtons(main);
       main.insertAdjacentHTML("beforeend", readFootnoteHtml());
@@ -2240,7 +2257,7 @@
       if (own) gone.push(`${own} muted word${own === 1 ? "" : "s"}`);
       const pod = onPodcasts();
       const unit = pod ? "show" : "channel";
-      const lead = pod ? "Your podcasts. As they come out." : "Your videos. As they come out.";
+      const lead = pod ? "Your podcasts. Newest episode first." : "Your videos. Newest first.";
       const gone2 = pod ? gone.map(g => g.replace(/ channels?$/, m => m.replace("channel", "show"))) : gone;
       const parts = [];
       if (gone2.length) parts.push(`Hidden by you: ${gone2.join(", ")}`);
@@ -4143,7 +4160,7 @@
             </div>
             <div class="mc-source-line">
               <div class="mc-source-id"><span class="mc-source-label">Source</span><span class="mc-source-name">${escapeHtml((d.outlet || d.source || "").trim())}</span></div>
-              ${support ? `<a class="mc-support" href="${escapeHtml(support.url)}" target="_blank" rel="noopener" aria-label="${escapeHtml(support.label)}">💛 Support</a>` : ""}
+              ${support ? `<a class="mc-support" href="${escapeHtml(support.url)}" target="_blank" rel="noopener" aria-label="${escapeHtml(support.label)}">Support</a>` : ""}
               ${tuneButton(d)}
             </div>`}
           </div>
@@ -5245,7 +5262,7 @@
       if (currentUser) {
         leftHtml += `<div class="section-label" style="margin-top:28px;">Reading order</div>` + renderYourSpraysSection(bar);
       } else {
-        leftHtml += `<p class="sources-signin-hint">Sign in (on the You tab) to save and organize your own RSS Packs.</p>`;
+        leftHtml += `<p class="sources-signin-hint">Sign in (on the You tab) to save and organize your own Packs.</p>`;
       }
 
       // ----- RIGHT: quick "Add a feed" — a fast, Pack-free path to add a
@@ -5646,7 +5663,7 @@
     let detail = "";
     if (isOpen) {
       if (!currentUser) {
-        detail = `<div class="source-row-detail"><p class="sources-signin-hint" style="margin:0;">Sign in on the You tab to add this to an RSS Pack.</p></div>`;
+        detail = `<div class="source-row-detail"><p class="sources-signin-hint" style="margin:0;">Sign in on the You tab to add this to a Pack.</p></div>`;
       } else if (!sourcesDetailMixes) {
         detail = `<div class="source-row-detail"><div class="state-block-mini">Loading…</div></div>`;
       } else {
@@ -5848,7 +5865,7 @@
   }
 
   async function openSprayPicker(source) {
-    if (!requireSignIn("Sign in to add this to an RSS Pack.", () => openSprayPicker(source))) return;
+    if (!requireSignIn("Sign in to add this to a Pack.", () => openSprayPicker(source))) return;
     if (!source) { toast("Can't add this to an RSS Pack."); return; }
     sprayPickerSource = source;
     sprayPickerMixes = null;
@@ -6047,7 +6064,7 @@
   }
 
   async function togglePublicPackFollow(slug, btnEl) {
-    if (!requireSignIn("Sign in to follow this RSS Pack.", () => togglePublicPackFollow(slug, btnEl))) return;
+    if (!requireSignIn("Sign in to follow this Pack.", () => togglePublicPackFollow(slug, btnEl))) return;
     const followedSlugs = new Set((sprayBarData && sprayBarData.sprays || []).map(s => s.slug));
     const alreadyFollowing = followedSlugs.has(slug);
     btnEl.disabled = true;
@@ -6115,7 +6132,7 @@
   // ----- Guided Create flow: name -> add one -> suggest 5 -> repeat -----
 
   function openCreateFlow() {
-    if (!requireSignIn("Sign in to create an RSS Pack.", openCreateFlow)) return;
+    if (!requireSignIn("Sign in to create a Pack.", openCreateFlow)) return;
     createFlowState = newCreateFlowState();
     renderSources();
   }
@@ -7342,7 +7359,7 @@
           <span>Sign in</span>
           <button class="spray-picker-close" id="signInSheetClose" aria-label="Close">×</button>
         </div>
-        <div class="spray-picker-sub">${escapeHtml(reason)} An account is free and keeps your saves and RSS Packs with you.</div>
+        <div class="spray-picker-sub">${escapeHtml(reason)} An account is free and keeps your saves and Packs with you.</div>
         <div class="card" id="signInSheetCard" style="margin-bottom:0;"></div>
       </div>`;
     document.body.appendChild(el);
@@ -7673,7 +7690,7 @@
       wireYouSourcesRow(main);
       mountSupportCard(document.getElementById("youSupportCard"));
       mountSignInForm(document.getElementById("youSignInCard"), {
-        title: "Sign in to save your RSS Packs across devices.",
+        title: "Sign in to save your Packs across devices.",
         onSignedIn: async () => {
           renderActiveTab();
           renderDesktopSidePanel();
@@ -8399,7 +8416,7 @@
           ${didReadButton(item)}
           ${talkButton(item)}
           ${storyShareButton(item)}
-          ${support ? `<a class="mc-support" href="${escapeHtml(support.url)}" target="_blank" rel="noopener">💛 Support</a>` : ""}
+          ${support ? `<a class="mc-support" href="${escapeHtml(support.url)}" target="_blank" rel="noopener">Support</a>` : ""}
         </div>
         ${storyTuneHtml(item)}
       </div>`;
