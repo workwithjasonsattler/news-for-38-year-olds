@@ -135,10 +135,10 @@ private func clean(_ s: String?, _ fallback: String) -> String {
     return t.isEmpty ? fallback : t
 }
 
-private func fetchImageData(_ urlString: String?) async -> Data? {
+private func fetchImageData(_ urlString: String?, timeout: TimeInterval = 10) async -> Data? {
     guard let t = urlString, let u = URL(string: t) else { return nil }
     var r = URLRequest(url: u)
-    r.timeoutInterval = 10
+    r.timeoutInterval = timeout
     guard let (d, resp) = try? await URLSession.shared.data(for: r),
           (resp as? HTTPURLResponse)?.statusCode == 200,
           UIImage(data: d) != nil else { return nil }
@@ -146,10 +146,10 @@ private func fetchImageData(_ urlString: String?) async -> Data? {
 }
 
 /// Returns a fresh snapshot (and its picture data), or nil if the list could not be fetched.
-private func fetchFresh() async -> (Snapshot, [String: Data])? {
+private func fetchFresh(timeout: TimeInterval = 15) async -> (Snapshot, [String: Data])? {
     do {
         var req = URLRequest(url: endpoint)
-        req.timeoutInterval = 15
+        req.timeoutInterval = timeout
         let (data, resp) = try await URLSession.shared.data(for: req)
         guard (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         let top = try JSONDecoder().decode(APITop.self, from: data)
@@ -158,12 +158,21 @@ private func fetchFresh() async -> (Snapshot, [String: Data])? {
         var seen = Set<String>()
         let picks = top.stories.filter { seen.insert($0.outlet.lowercased()).inserted }.prefix(3)
 
+        // Pictures are fetched side by side so a slow one does not hold up the others.
+        let list = Array(picks)
+        var fetched: [Int: Data] = [:]
+        await withTaskGroup(of: (Int, Data?).self) { group in
+            for (i, s) in list.enumerated() {
+                group.addTask { (i, await fetchImageData(s.thumb, timeout: min(timeout, 10))) }
+            }
+            for await (i, d) in group { if let d = d { fetched[i] = d } }
+        }
         var stories: [Story] = []
         var imgs: [String: Data] = [:]
-        for (i, s) in picks.enumerated() {
-            var file: String? = nil
+        for (i, s) in list.enumerated() {
             // The server only sends a picture it trusts (it rejects logos, icons, Google News art).
-            if let d = await fetchImageData(s.thumb) { file = "p\(i).jpg"; imgs["p\(i).jpg"] = d }
+            var file: String? = nil
+            if let d = fetched[i] { file = "p\(i).jpg"; imgs["p\(i).jpg"] = d }
             stories.append(Story(id: s.group_id ?? s.id, headline: s.headline, outlet: s.outlet,
                                  published: parseDate(s.date), others: max(0, s.other_sources ?? 0), imageFile: file))
         }
@@ -218,7 +227,21 @@ struct Provider: TimelineProvider {
     func placeholder(in context: Context) -> SourceEntry { sampleEntry(placeholder: true) }
 
     func getSnapshot(in context: Context, completion: @escaping (SourceEntry) -> Void) {
-        if context.isPreview { completion(sampleEntry()); return }
+        if context.isPreview {
+            // Add Widget gallery: show what the widget really shows today. Short timeout, then the last
+            // saved list, and only then the bundled sample.
+            Task {
+                let now = Date()
+                if let (fresh, data) = await fetchFresh(timeout: 3), !fresh.stories.isEmpty {
+                    completion(SourceEntry(date: now, snapshot: fresh, images: uiImages(data), state: .stories))
+                } else if let (cached, imgs) = Store.load(), !cached.stories.isEmpty {
+                    completion(SourceEntry(date: now, snapshot: cached, images: imgs, state: .stories))
+                } else {
+                    completion(sampleEntry())
+                }
+            }
+            return
+        }
         Task { completion(await makeEntries(at: Date()).first ?? sampleEntry()) }
     }
 
