@@ -57,3 +57,12 @@ One widget (kind `SourceTopStories`), families Small, Medium and Large. The lead
 Large: lead story up to 6 lines (5 on shorter phones) plus two compact stories. Medium: the lead story only.
 Small: the lead headline as large as it fits, with Updated time. Background is white in light mode and ink in dark mode.
 The old kinds (`SourceTopStoriesLarge`) are gone: remove the old widget from the home screen and add this one.
+
+## Dec 22: Extra Large portrait (iPhone, iOS 27) and sample photos
+- The iPhone full-page size is the new family `systemExtraLargePortrait` (iOS 27 SDK), not `systemExtraLarge`
+  (that one is iPad landscape and was removed from this widget).
+- It is behind a build flag so the widget still builds in Xcode 26. To turn it on in Xcode 27:
+  widget extension target, Build Settings, "Other Swift Flags", add `-DSOURCE_XL_PORTRAIT`.
+- Layout: the lead (up to 5 lines, 92 pt picture) plus three stories (up to 4 lines each, 64 pt pictures).
+- The gallery's sample fallback uses public-domain NASA photos from Wikimedia Commons (fetched when the gallery
+  opens; ink tiles if offline). The gallery still shows the real top stories first when the server answers.

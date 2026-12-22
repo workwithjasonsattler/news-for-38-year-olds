@@ -27,7 +27,14 @@ private enum L {
     static let picInset: CGFloat = 10       // picture keeps at least this much air above and below
     static let picRadius: CGFloat = 10
     static let picGap: CGFloat = 12
-    static var chrome: CGFloat { top + header + footer + bottom }
+    static let footerGap: CGFloat = 6
+    static var chrome: CGFloat { top + header + footer + bottom + footerGap }
+    // Extra Large portrait (iOS 27): lead + three stories
+    static let xlLead: CGFloat = 152
+    static let xlLeadPic: CGFloat = 92
+    static let xlRowPic: CGFloat = 64
+    static let xlRowMax: CGFloat = 112
+    static let xlRowMin: CGFloat = 84
     // Medium
     static let mTop: CGFloat = 12, mBottom: CGFloat = 12, mHeader: CGFloat = 22, mFooter: CGFloat = 14
     static var mChrome: CGFloat { mTop + mHeader + mFooter + mBottom }
@@ -171,6 +178,7 @@ private func fetchImageData(_ urlString: String?, timeout: TimeInterval = 10) as
     guard let t = urlString, let u = URL(string: t) else { return nil }
     var r = URLRequest(url: u)
     r.timeoutInterval = timeout
+    r.setValue("SOURCE-widget/1.0 (https://news-for-38-year-olds.onrender.com; lolgopstudios@gmail.com)", forHTTPHeaderField: "User-Agent")
     guard let (d, resp) = try? await URLSession.shared.data(for: r),
           (resp as? HTTPURLResponse)?.statusCode == 200,
           UIImage(data: d) != nil else { return nil }
@@ -248,16 +256,46 @@ private func inkTile(_ seed: Int) -> UIImage {
 private func sampleEntry(placeholder: Bool = false) -> SourceEntry {
     let now = Date()
     let stories = [
-        Story(id: "s1", headline: "The story the most sources cover goes first, with a bigger picture",
+        Story(id: "s1", headline: "The story the most sources cover goes first, with a bigger picture and a longer headline so you can read it",
               outlet: "The lead outlet", published: now.addingTimeInterval(-33 * 60), others: 4, imageFile: "s1"),
         Story(id: "s2", headline: "Each story appears once, from one source, with a count of the others covering it",
               outlet: "Next outlet", published: now.addingTimeInterval(-2 * 3600), others: 3, imageFile: "s2"),
         Story(id: "s3", headline: "Tap any story to open it in the app, newest coverage first",
               outlet: "Third outlet", published: now.addingTimeInterval(-5 * 3600), others: 2, imageFile: "s3"),
+        Story(id: "s4", headline: "The line at the bottom says how the list is chosen and when it was last updated",
+              outlet: "Fourth outlet", published: now.addingTimeInterval(-7 * 3600), others: 2, imageFile: "s4"),
     ]
     let snap = Snapshot(fetchedAt: now, title: bundledTitle, rule: bundledRule, stories: stories)
-    return SourceEntry(date: now, snapshot: snap, images: ["s1": inkTile(0), "s2": inkTile(1), "s3": inkTile(2)],
+    return SourceEntry(date: now, snapshot: snap,
+                       images: ["s1": inkTile(0), "s2": inkTile(1), "s3": inkTile(2), "s4": inkTile(3)],
                        state: .stories, isPlaceholder: placeholder)
+}
+
+// Dummy photos for the gallery sample: public-domain NASA pictures on Wikimedia Commons, so the previews
+// read clearly as photos. Fetched when the gallery opens; ink tiles stand in if the fetch fails.
+private let commonsSamplePhotos = [
+    "NASA-Apollo8-Dec24-Earthrise.jpg",
+    "Good_Morning_From_the_International_Space_Station.jpg",
+    "As08-16-2593.jpg",
+    "ISS061-E-4566_-_View_of_Earth.jpg",
+]
+
+private func commonsURL(_ file: String) -> String {
+    "https://commons.wikimedia.org/wiki/Special:FilePath/\(file)?width=480"
+}
+
+private func sampleEntryWithPhotos() async -> SourceEntry {
+    let base = sampleEntry()
+    var fetched: [Int: Data] = [:]
+    await withTaskGroup(of: (Int, Data?).self) { group in
+        for (i, f) in commonsSamplePhotos.enumerated() {
+            group.addTask { (i, await fetchImageData(commonsURL(f), timeout: 3)) }
+        }
+        for await (i, d) in group { if let d = d { fetched[i] = d } }
+    }
+    var imgs = base.images
+    for (i, d) in fetched { if let img = UIImage(data: d) { imgs["s\(i + 1)"] = img } }
+    return SourceEntry(date: base.date, snapshot: base.snapshot, images: imgs, state: base.state)
 }
 
 // MARK: - Provider
@@ -276,7 +314,7 @@ struct Provider: TimelineProvider {
                 } else if let (cached, imgs) = Store.load(), !cached.stories.isEmpty {
                     completion(SourceEntry(date: now, snapshot: cached, images: imgs, state: .stories))
                 } else {
-                    completion(sampleEntry())
+                    completion(await sampleEntryWithPhotos())
                 }
             }
             return
@@ -361,9 +399,10 @@ private let readURL = URL(string: "source://read?top=1")!
 // MARK: - Views
 
 private enum Kind {
-    case lead, leadMedium, row
-    var size: CGFloat { switch self { case .lead: return 20; case .leadMedium: return 18; case .row: return 16 } }
-    var weight: Font.Weight { self == .row ? .medium : .semibold }
+    case lead, leadMedium, row, leadXL, rowXL
+    var size: CGFloat { switch self { case .lead, .leadXL: return 20; case .leadMedium: return 18; case .row: return 16; case .rowXL: return 15 } }
+    var weight: Font.Weight { (self == .row || self == .rowXL) ? .medium : .semibold }
+    var vpad: CGFloat { switch self { case .row: return 5; case .rowXL: return 3; case .leadXL: return 5; default: return 7 } }
 }
 
 private struct Meta: View {
@@ -454,17 +493,19 @@ private struct StoryRow: View {
     // Try the most lines first; fall to fewer so the row is never clipped.
     @ViewBuilder private var fitted: some View {
         switch kind {
-        case .lead, .leadMedium:
+        case .lead, .leadMedium, .leadXL:
             ViewThatFits(in: .vertical) { block(5); block(4); block(3); block(2) }
         case .row:
             ViewThatFits(in: .vertical) { block(3); block(2) }
+        case .rowXL:
+            ViewThatFits(in: .vertical) { block(4); block(3); block(2) }
         }
     }
 
     var body: some View {
         HStack(alignment: .center, spacing: L.picGap) {
             fitted
-                .padding(.vertical, kind == .row ? 5 : 7)
+                .padding(.vertical, kind.vpad)
                 .frame(maxHeight: .infinity, alignment: .center)
             Pic(image: image, isLogo: isLogo, outlet: story.outlet, size: picSize)
         }
@@ -552,12 +593,22 @@ private func footerText(_ e: SourceEntry) -> String {
 struct LargeView: View {
     let entry: SourceEntry
     var maxStories: Int = 3
+    var xl = false          // Extra Large portrait: lead + three stories, longer headlines
 
     /// Heights planned to the real widget size, shared out evenly with the lead weighted 1.5 rows.
     /// Content is centered in each row, so spare height becomes even air, never a gap under the text.
     /// A row is dropped only if the minimums do not fit. Nothing is clipped.
-    static func plan(count: Int, space: CGFloat) -> (n: Int, f: CGFloat, r: CGFloat) {
+    static func plan(count: Int, space: CGFloat, xl: Bool = false) -> (n: Int, f: CGFloat, r: CGFloat) {
         var n = max(1, count)
+        if xl {
+            while n >= 1 {
+                if n == 1 { return (1, min(space, 200), L.xlRowMin) }
+                let rows = CGFloat(n - 1)
+                let r = min(L.xlRowMax, (space - L.xlLead) / rows)
+                if r >= L.xlRowMin { return (n, L.xlLead, r) }
+                n -= 1
+            }
+        }
         while n >= 1 {
             if n == 1 {
                 if space >= L.leadMin { return (1, min(L.leadMax, space), L.rowMin) }
@@ -578,7 +629,7 @@ struct LargeView: View {
             let avail = geo.size.height - L.chrome
             let s = entry.snapshot
             let now = entry.date
-            let plan = Self.plan(count: min(maxStories, s.stories.count), space: avail)
+            let plan = Self.plan(count: min(maxStories, s.stories.count), space: avail, xl: xl)
             let shown = Array(s.stories.prefix(plan.n))
 
             VStack(spacing: 0) {
@@ -589,9 +640,10 @@ struct LargeView: View {
                     ForEach(Array(shown.enumerated()), id: \.element.id) { i, st in
                         Link(destination: storyURL(st.id)) {
                             StoryRow(story: st, image: st.imageFile.flatMap { entry.images[$0] }, isLogo: isLogoFile(st.imageFile), now: now,
-                                     kind: i == 0 ? .lead : .row,
+                                     kind: i == 0 ? (xl ? .leadXL : .lead) : (xl ? .rowXL : .row),
                                      height: i == 0 ? plan.f : plan.r,
-                                     picSize: i == 0 ? min(L.leadPic, plan.f - 2 * L.picInset) : min(L.rowPic, plan.r - 2 * L.picInset))
+                                     picSize: i == 0 ? min(xl ? L.xlLeadPic : L.leadPic, plan.f - 2 * L.picInset)
+                                                     : min(xl ? L.xlRowPic : L.rowPic, plan.r - 2 * L.picInset))
                         }
                         .overlay(alignment: .top) { if i > 0 { Hairline() } }
                     }
@@ -600,7 +652,7 @@ struct LargeView: View {
                     Message(line1: m.0, line2: m.1)
                 }
 
-                Spacer(minLength: 6)
+                Spacer(minLength: L.footerGap)
                 Footer(text: footerText(entry))
                     .padding(.bottom, L.bottom)
             }
@@ -725,6 +777,26 @@ struct SmallView: View {
     }
 }
 
+// MARK: Extra Large portrait (iOS 27 full-page size)
+// Needs the iOS 27 SDK (Xcode 27). Until then the widget builds without it. To turn it on, add
+// -DSOURCE_XL_PORTRAIT to "Other Swift Flags" on the widget extension target (see WIDGET-SETUP.md).
+#if SOURCE_XL_PORTRAIT
+private func isXLPortrait(_ f: WidgetFamily) -> Bool {
+    if #available(iOS 27.0, *) { return f == .systemExtraLargePortrait }
+    return false
+}
+#else
+private func isXLPortrait(_ f: WidgetFamily) -> Bool { false }
+#endif
+
+private func widgetFamilies() -> [WidgetFamily] {
+    var f: [WidgetFamily] = [.systemSmall, .systemMedium, .systemLarge]
+    #if SOURCE_XL_PORTRAIT
+    if #available(iOS 27.0, *) { f.append(.systemExtraLargePortrait) }
+    #endif
+    return f
+}
+
 // MARK: Entry view
 
 struct EntryView: View {
@@ -732,11 +804,14 @@ struct EntryView: View {
     let entry: SourceEntry
     var body: some View {
         Group {
-            switch family {
-            case .systemSmall: SmallView(entry: entry)
-            case .systemMedium: MediumView(entry: entry)
-            case .systemExtraLarge: LargeView(entry: entry, maxStories: 5)   // iOS 27 full-page size
-            default: LargeView(entry: entry)
+            if isXLPortrait(family) {
+                LargeView(entry: entry, maxStories: 4, xl: true)     // iOS 27 full-page size
+            } else {
+                switch family {
+                case .systemSmall: SmallView(entry: entry)
+                case .systemMedium: MediumView(entry: entry)
+                default: LargeView(entry: entry)
+                }
             }
         }
         .redacted(reason: entry.isPlaceholder ? .placeholder : [])
@@ -779,7 +854,7 @@ struct SourceTopStoriesWidget: Widget {
         }
         .configurationDisplayName("Top Stories")
         .description("The day's top stories, one per source. Tap a story to open it in the app.")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
+        .supportedFamilies(widgetFamilies())
         .marginsOffIfAvailable()
     }
 }
