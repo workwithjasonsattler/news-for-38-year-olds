@@ -15,18 +15,18 @@ private enum L {
     static let side: CGFloat = 16
     static let top: CGFloat = 14
     static let bottom: CGFloat = 14
-    static let header: CGFloat = 30
+    static let header: CGFloat = 34
     static let footer: CGFloat = 17
-    static let leadMax: CGFloat = 190       // lead story never taller than this
-    static let leadMin: CGFloat = 124       // 4-line headline + outlet line still fits
-    static let rowBase: CGFloat = 64        // compact rows: outlet line + 2-line headline
-    static let rowMax: CGFloat = 81         // rows grow to this (3-line headline) when there is room
-    static let rowMin: CGFloat = 60
-    static let leadPic: CGFloat = 100
-    static let rowPic: CGFloat = 68
+    static let leadMax: CGFloat = 160       // lead row never taller than this
+    static let leadMin: CGFloat = 96        // outlet line + 2 headline lines still fit
+    static let rowMax: CGFloat = 100
+    static let rowMin: CGFloat = 66         // outlet line + 2 headline lines still fit
+    static let leadWeight: CGFloat = 1.5    // the lead gets 1.5 rows' worth of height
+    static let leadPic: CGFloat = 88
+    static let rowPic: CGFloat = 64
+    static let picInset: CGFloat = 10       // picture keeps at least this much air above and below
     static let picRadius: CGFloat = 10
     static let picGap: CGFloat = 12
-    static let textVPad: CGFloat = 3
     static var chrome: CGFloat { top + header + footer + bottom }
     // Medium
     static let mTop: CGFloat = 12, mBottom: CGFloat = 12, mHeader: CGFloat = 22, mFooter: CGFloat = 14
@@ -362,7 +362,7 @@ private let readURL = URL(string: "source://read?top=1")!
 
 private enum Kind {
     case lead, leadMedium, row
-    var size: CGFloat { switch self { case .lead: return 22; case .leadMedium: return 19; case .row: return 15 } }
+    var size: CGFloat { switch self { case .lead: return 20; case .leadMedium: return 18; case .row: return 16 } }
     var weight: Font.Weight { self == .row ? .medium : .semibold }
 }
 
@@ -455,7 +455,7 @@ private struct StoryRow: View {
     @ViewBuilder private var fitted: some View {
         switch kind {
         case .lead, .leadMedium:
-            ViewThatFits(in: .vertical) { block(6); block(5); block(4); block(3); block(2) }
+            ViewThatFits(in: .vertical) { block(5); block(4); block(3); block(2) }
         case .row:
             ViewThatFits(in: .vertical) { block(3); block(2) }
         }
@@ -464,8 +464,8 @@ private struct StoryRow: View {
     var body: some View {
         HStack(alignment: .center, spacing: L.picGap) {
             fitted
-                .padding(.vertical, L.textVPad)
-                .frame(maxHeight: .infinity, alignment: .top)
+                .padding(.vertical, kind == .row ? 5 : 7)
+                .frame(maxHeight: .infinity, alignment: .center)
             Pic(image: image, isLogo: isLogo, outlet: story.outlet, size: picSize)
         }
         .frame(height: height)
@@ -553,27 +553,24 @@ struct LargeView: View {
     let entry: SourceEntry
     var maxStories: Int = 3
 
-    /// Heights planned to the real widget size. The lead takes what the two compact rows leave,
-    /// up to leadMax (6 lines on a tall phone, 5 on a short one). Rows grow only when the lead is capped.
-    /// A row is dropped only if even the minimums do not fit. Nothing is clipped.
+    /// Heights planned to the real widget size, shared out evenly with the lead weighted 1.5 rows.
+    /// Content is centered in each row, so spare height becomes even air, never a gap under the text.
+    /// A row is dropped only if the minimums do not fit. Nothing is clipped.
     static func plan(count: Int, space: CGFloat) -> (n: Int, f: CGFloat, r: CGFloat) {
         var n = max(1, count)
         while n >= 1 {
             if n == 1 {
-                if space >= L.leadMin { return (1, min(L.leadMax, space), L.rowBase) }
+                if space >= L.leadMin { return (1, min(L.leadMax, space), L.rowMin) }
             } else {
                 let rows = CGFloat(n - 1)
-                let f = min(L.leadMax, space - rows * L.rowBase)
-                if f >= L.leadMin {
-                    let extra = space - f - rows * L.rowBase
-                    return (n, f, min(L.rowMax, L.rowBase + max(0, extra) / rows))
-                }
-                let r = (space - L.leadMin) / rows
-                if r >= L.rowMin { return (n, L.leadMin, r) }
+                let unit = space / (L.leadWeight + rows)
+                let f = min(L.leadMax, unit * L.leadWeight)
+                let r = min(L.rowMax, (space - f) / rows)
+                if f >= L.leadMin && r >= L.rowMin { return (n, f, r) }
             }
             n -= 1
         }
-        return (1, L.leadMin, L.rowBase)
+        return (1, L.leadMin, L.rowMin)
     }
 
     var body: some View {
@@ -594,16 +591,16 @@ struct LargeView: View {
                             StoryRow(story: st, image: st.imageFile.flatMap { entry.images[$0] }, isLogo: isLogoFile(st.imageFile), now: now,
                                      kind: i == 0 ? .lead : .row,
                                      height: i == 0 ? plan.f : plan.r,
-                                     picSize: i == 0 ? min(L.leadPic, plan.f - 8) : min(L.rowPic, plan.r - 8))
+                                     picSize: i == 0 ? min(L.leadPic, plan.f - 2 * L.picInset) : min(L.rowPic, plan.r - 2 * L.picInset))
                         }
-                        .overlay(alignment: .top) { Hairline() }
+                        .overlay(alignment: .top) { if i > 0 { Hairline() } }
                     }
                 } else {
                     let m = messageLines(entry.state)
                     Message(line1: m.0, line2: m.1)
                 }
 
-                Spacer(minLength: 0)
+                Spacer(minLength: 6)
                 Footer(text: footerText(entry))
                     .padding(.bottom, L.bottom)
             }
