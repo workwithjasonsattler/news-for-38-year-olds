@@ -63,6 +63,6 @@ The old kinds (`SourceTopStoriesLarge`) are gone: remove the old widget from the
   (that one is iPad landscape and was removed from this widget).
 - It is behind a build flag so the widget still builds in Xcode 26. To turn it on in Xcode 27:
   widget extension target, Build Settings, "Other Swift Flags", add `-DSOURCE_XL_PORTRAIT`.
-- Layout: the lead (up to 5 lines, 92 pt picture) plus three stories (up to 4 lines each, 64 pt pictures).
+- Layout (version 1 as chosen): the lead (up to 4 lines at 20 pt, 92 pt picture) plus four stories (up to 2 lines at 16 pt, 60 pt pictures).
 - The gallery's sample fallback uses public-domain NASA photos from Wikimedia Commons (fetched when the gallery
   opens; ink tiles if offline). The gallery still shows the real top stories first when the server answers.

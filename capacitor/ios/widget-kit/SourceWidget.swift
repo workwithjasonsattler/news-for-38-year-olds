@@ -29,12 +29,12 @@ private enum L {
     static let picGap: CGFloat = 12
     static let footerGap: CGFloat = 6
     static var chrome: CGFloat { top + header + footer + bottom + footerGap }
-    // Extra Large portrait (iOS 27): lead + three stories
-    static let xlLead: CGFloat = 152
+    // Extra Large portrait (iOS 27): lead + four stories (version 1 as chosen)
+    static let xlLead: CGFloat = 124
     static let xlLeadPic: CGFloat = 92
-    static let xlRowPic: CGFloat = 64
-    static let xlRowMax: CGFloat = 112
-    static let xlRowMin: CGFloat = 84
+    static let xlRowPic: CGFloat = 60
+    static let xlRowMax: CGFloat = 90
+    static let xlRowMin: CGFloat = 76
     // Medium
     static let mTop: CGFloat = 12, mBottom: CGFloat = 12, mHeader: CGFloat = 22, mFooter: CGFloat = 14
     static var mChrome: CGFloat { mTop + mHeader + mFooter + mBottom }
@@ -264,10 +264,12 @@ private func sampleEntry(placeholder: Bool = false) -> SourceEntry {
               outlet: "Third outlet", published: now.addingTimeInterval(-5 * 3600), others: 2, imageFile: "s3"),
         Story(id: "s4", headline: "The line at the bottom says how the list is chosen and when it was last updated",
               outlet: "Fourth outlet", published: now.addingTimeInterval(-7 * 3600), others: 2, imageFile: "s4"),
+        Story(id: "s5", headline: "Pictures come from the stories themselves, or the outlet's logo when a story has none",
+              outlet: "Fifth outlet", published: now.addingTimeInterval(-9 * 3600), others: 1, imageFile: "s5"),
     ]
     let snap = Snapshot(fetchedAt: now, title: bundledTitle, rule: bundledRule, stories: stories)
     return SourceEntry(date: now, snapshot: snap,
-                       images: ["s1": inkTile(0), "s2": inkTile(1), "s3": inkTile(2), "s4": inkTile(3)],
+                       images: ["s1": inkTile(0), "s2": inkTile(1), "s3": inkTile(2), "s4": inkTile(3), "s5": inkTile(4)],
                        state: .stories, isPlaceholder: placeholder)
 }
 
@@ -278,6 +280,7 @@ private let commonsSamplePhotos = [
     "Good_Morning_From_the_International_Space_Station.jpg",
     "As08-16-2593.jpg",
     "ISS061-E-4566_-_View_of_Earth.jpg",
+    "ISS029-E-5306_-_View_of_Earth.jpg",
 ]
 
 private func commonsURL(_ file: String) -> String {
@@ -400,9 +403,9 @@ private let readURL = URL(string: "source://read?top=1")!
 
 private enum Kind {
     case lead, leadMedium, row, leadXL, rowXL
-    var size: CGFloat { switch self { case .lead, .leadXL: return 20; case .leadMedium: return 18; case .row: return 16; case .rowXL: return 15 } }
+    var size: CGFloat { switch self { case .lead, .leadXL: return 20; case .leadMedium: return 18; case .row, .rowXL: return 16 } }
     var weight: Font.Weight { (self == .row || self == .rowXL) ? .medium : .semibold }
-    var vpad: CGFloat { switch self { case .row: return 5; case .rowXL: return 3; case .leadXL: return 5; default: return 7 } }
+    var vpad: CGFloat { switch self { case .row, .rowXL: return 5; case .leadXL: return 5; default: return 7 } }
 }
 
 private struct Meta: View {
@@ -498,7 +501,7 @@ private struct StoryRow: View {
         case .row:
             ViewThatFits(in: .vertical) { block(3); block(2) }
         case .rowXL:
-            ViewThatFits(in: .vertical) { block(4); block(3); block(2) }
+            ViewThatFits(in: .vertical) { block(3); block(2) }
         }
     }
 
@@ -593,7 +596,7 @@ private func footerText(_ e: SourceEntry) -> String {
 struct LargeView: View {
     let entry: SourceEntry
     var maxStories: Int = 3
-    var xl = false          // Extra Large portrait: lead + three stories, longer headlines
+    var xl = false          // Extra Large portrait: lead + four stories
 
     /// Heights planned to the real widget size, shared out evenly with the lead weighted 1.5 rows.
     /// Content is centered in each row, so spare height becomes even air, never a gap under the text.
@@ -805,7 +808,7 @@ struct EntryView: View {
     var body: some View {
         Group {
             if isXLPortrait(family) {
-                LargeView(entry: entry, maxStories: 4, xl: true)     // iOS 27 full-page size
+                LargeView(entry: entry, maxStories: 5, xl: true)     // iOS 27 full-page size
             } else {
                 switch family {
                 case .systemSmall: SmallView(entry: entry)
