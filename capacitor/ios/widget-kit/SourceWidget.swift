@@ -116,7 +116,7 @@ private enum Store {
     static func save(_ s: Snapshot, images: [String: Data]) {
         // Replace the old pictures with the new ones.
         if let old = try? FileManager.default.contentsOfDirectory(atPath: dir.path) {
-            for f in old where f.hasSuffix(".jpg") { try? FileManager.default.removeItem(at: dir.appendingPathComponent(f)) }
+            for f in old where f.hasSuffix(".jpg") || f.hasSuffix(".png") { try? FileManager.default.removeItem(at: dir.appendingPathComponent(f)) }
         }
         for (name, data) in images { try? data.write(to: dir.appendingPathComponent(name)) }
         if let data = try? JSONEncoder().encode(s) { try? data.write(to: json) }
@@ -151,6 +151,22 @@ private func clean(_ s: String?, _ fallback: String) -> String {
     return t.isEmpty ? fallback : t
 }
 
+private func logoURL(_ outlet: String) -> String? {
+    var c = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)
+    c?.path = "/api/logo"
+    c?.queryItems = [URLQueryItem(name: "o", value: outlet)]
+    return c?.url?.absoluteString
+}
+
+private func isLogoFile(_ f: String?) -> Bool { f?.hasPrefix("l") == true }
+
+private func initials(_ outlet: String) -> String {
+    let skip: Set<String> = ["the", "a", "an"]
+    let words = outlet.split(separator: " ").map(String.init).filter { !skip.contains($0.lowercased()) }
+    if words.count >= 2 { return (String(words[0].prefix(1)) + String(words[1].prefix(1))).uppercased() }
+    return String((words.first ?? outlet).prefix(2)).uppercased()
+}
+
 private func fetchImageData(_ urlString: String?, timeout: TimeInterval = 10) async -> Data? {
     guard let t = urlString, let u = URL(string: t) else { return nil }
     var r = URLRequest(url: u)
@@ -175,20 +191,27 @@ private func fetchFresh(timeout: TimeInterval = 15) async -> (Snapshot, [String:
         let picks = top.stories.filter { seen.insert($0.outlet.lowercased()).inserted }.prefix(5)
 
         // Pictures are fetched side by side so a slow one does not hold up the others.
+        // Order of fallback: the story's own photo, then the outlet's logo, then (in the view) an initials tile.
         let list = Array(picks)
-        var fetched: [Int: Data] = [:]
-        await withTaskGroup(of: (Int, Data?).self) { group in
+        var fetched: [Int: (Data, Bool)] = [:]     // (data, isLogo)
+        await withTaskGroup(of: (Int, Data?, Bool).self) { group in
             for (i, s) in list.enumerated() {
-                group.addTask { (i, await fetchImageData(s.thumb, timeout: min(timeout, 10))) }
+                group.addTask {
+                    if let d = await fetchImageData(s.thumb, timeout: min(timeout, 10)) { return (i, d, false) }
+                    if let d = await fetchImageData(logoURL(s.outlet), timeout: min(timeout, 10)) { return (i, d, true) }
+                    return (i, nil, false)
+                }
             }
-            for await (i, d) in group { if let d = d { fetched[i] = d } }
+            for await (i, d, isLogo) in group { if let d = d { fetched[i] = (d, isLogo) } }
         }
         var stories: [Story] = []
         var imgs: [String: Data] = [:]
         for (i, s) in list.enumerated() {
-            // The server only sends a picture it trusts (it rejects logos, icons, Google News art).
             var file: String? = nil
-            if let d = fetched[i] { file = "p\(i).jpg"; imgs["p\(i).jpg"] = d }
+            if let (d, isLogo) = fetched[i] {
+                file = isLogo ? "l\(i).png" : "p\(i).jpg"     // "l" prefix = logo, "p" = photo
+                imgs[file!] = d
+            }
             stories.append(Story(id: s.group_id ?? s.id, headline: s.headline, outlet: s.outlet,
                                  published: parseDate(s.date), others: max(0, s.other_sources ?? 0), imageFile: file))
         }
@@ -346,6 +369,7 @@ private enum Kind {
 private struct Meta: View {
     let story: Story
     let now: Date
+    var onPhoto = false
 
     private var rest: String {
         var r = ""
@@ -358,12 +382,12 @@ private struct Meta: View {
         HStack(spacing: 5) {
             Text(story.outlet)
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(.ink)
+                .foregroundColor(onPhoto ? .white : .ink)
                 .lineLimit(1)
             if !rest.isEmpty {
                 Text(rest)
                     .font(.system(size: 12, weight: .regular))
-                    .foregroundColor(.inkSoft)
+                    .foregroundColor(onPhoto ? Color.white.opacity(0.78) : .inkSoft)
                     .lineLimit(1)
                     .fixedSize()
             }
@@ -372,20 +396,43 @@ private struct Meta: View {
 }
 
 private struct Pic: View {
-    let image: UIImage
+    let image: UIImage?
+    let isLogo: Bool
+    let outlet: String
     let size: CGFloat
+
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: L.picRadius, style: .continuous) }
+
     var body: some View {
-        Image(uiImage: image)
-            .resizable()
-            .aspectRatio(contentMode: .fill)
-            .frame(width: size, height: size)
-            .clipShape(RoundedRectangle(cornerRadius: L.picRadius, style: .continuous))
+        Group {
+            if let image = image, !isLogo {
+                Image(uiImage: image).resizable().aspectRatio(contentMode: .fill)
+                    .frame(width: size, height: size)
+            } else if let image = image {
+                // Outlet logo: shown whole on a light tile, never cropped.
+                ZStack {
+                    Color.white
+                    Image(uiImage: image).resizable().aspectRatio(contentMode: .fit).padding(size * 0.14)
+                }
+                .frame(width: size, height: size)
+            } else {
+                ZStack {
+                    Color.ink.opacity(0.08)
+                    Text(initials(outlet)).font(.system(size: size * 0.34, weight: .bold)).foregroundColor(.inkSoft)
+                }
+                .frame(width: size, height: size)
+            }
+        }
+        .clipShape(shape)
+        .overlay(shape.stroke(Color.ink.opacity(isLogo || image == nil ? 0.12 : 0), lineWidth: 0.5))
+        .accessibilityHidden(true)
     }
 }
 
 private struct StoryRow: View {
     let story: Story
     let image: UIImage?
+    let isLogo: Bool
     let now: Date
     let kind: Kind
     let height: CGFloat
@@ -419,7 +466,7 @@ private struct StoryRow: View {
             fitted
                 .padding(.vertical, L.textVPad)
                 .frame(maxHeight: .infinity, alignment: .top)
-            if let img = image { Pic(image: img, size: picSize) }
+            Pic(image: image, isLogo: isLogo, outlet: story.outlet, size: picSize)
         }
         .frame(height: height)
         .clipped()
@@ -544,7 +591,7 @@ struct LargeView: View {
                 if entry.state == .stories {
                     ForEach(Array(shown.enumerated()), id: \.element.id) { i, st in
                         Link(destination: storyURL(st.id)) {
-                            StoryRow(story: st, image: st.imageFile.flatMap { entry.images[$0] }, now: now,
+                            StoryRow(story: st, image: st.imageFile.flatMap { entry.images[$0] }, isLogo: isLogoFile(st.imageFile), now: now,
                                      kind: i == 0 ? .lead : .row,
                                      height: i == 0 ? plan.f : plan.r,
                                      picSize: i == 0 ? min(L.leadPic, plan.f - 8) : min(L.rowPic, plan.r - 8))
@@ -579,7 +626,7 @@ struct MediumView: View {
                     .padding(.top, L.mTop)
                 if entry.state == .stories, let st = s.stories.first {
                     Link(destination: storyURL(st.id)) {
-                        StoryRow(story: st, image: st.imageFile.flatMap { entry.images[$0] }, now: entry.date,
+                        StoryRow(story: st, image: st.imageFile.flatMap { entry.images[$0] }, isLogo: isLogoFile(st.imageFile), now: entry.date,
                                  kind: .leadMedium, height: space, picSize: min(L.mPic, space - 6))
                     }
                 } else {
@@ -607,10 +654,50 @@ struct SmallView: View {
             .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
-    var body: some View {
+    private var updated: String {
+        entry.state == .offlineNoCache ? "Not updated yet" : updatedText(entry.snapshot.fetchedAt, now: entry.date)
+    }
+
+    // Photo tile: the lead story's own photo, full-bleed, headline in white over a dark fade.
+    private func photoBlock(_ st: Story, _ n: Int) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Meta(story: st, now: entry.date, onPhoto: true)
+            Text(st.headline).font(.system(size: 16, weight: .semibold)).foregroundColor(.white)
+                .lineLimit(n).fixedSize(horizontal: false, vertical: true)
+            Text(updated).font(.system(size: 9)).foregroundColor(Color.white.opacity(0.72)).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func photoCard(_ st: Story, _ img: UIImage) -> some View {
+        GeometryReader { geo in
+            ZStack(alignment: .bottomLeading) {
+                Image(uiImage: img).resizable().aspectRatio(contentMode: .fill)
+                    .frame(width: geo.size.width, height: geo.size.height).clipped()
+                LinearGradient(stops: [
+                    .init(color: Color.black.opacity(0.40), location: 0),
+                    .init(color: Color.black.opacity(0.0), location: 0.26),
+                    .init(color: Color.black.opacity(0.30), location: 0.42),
+                    .init(color: Color.black.opacity(0.88), location: 1)
+                ], startPoint: .top, endPoint: .bottom)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(entry.snapshot.title).font(.system(size: 13, weight: .bold)).foregroundColor(.white).lineLimit(1)
+                    ViewThatFits(in: .vertical) {
+                        photoBlock(st, 6); photoBlock(st, 5); photoBlock(st, 4); photoBlock(st, 3); photoBlock(st, 2)
+                    }
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                }
+                .padding(L.sPad)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(st.headline). \(st.outlet).")
+        .widgetURL(storyURL(st.id))
+    }
+
+    private func textCard(_ lead: Story?) -> some View {
         let s = entry.snapshot
-        let lead = entry.state == .stories ? s.stories.first : nil
-        VStack(alignment: .leading, spacing: 4) {
+        return VStack(alignment: .leading, spacing: 4) {
             Text(s.title).font(.system(size: 13, weight: .bold)).foregroundColor(.signal).lineLimit(1)
             if let st = lead {
                 Meta(story: st, now: entry.date)
@@ -624,12 +711,20 @@ struct SmallView: View {
                 let m = messageLines(entry.state)
                 Message(line1: m.0, line2: m.1, compact: true)
             }
-            Text(entry.state == .offlineNoCache ? "Not updated yet" : updatedText(s.fetchedAt, now: entry.date))
-                .font(.system(size: 9)).foregroundColor(.inkSoft).lineLimit(1)
+            Text(updated).font(.system(size: 9)).foregroundColor(.inkSoft).lineLimit(1)
         }
         .padding(L.sPad)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .widgetURL(lead.map { storyURL($0.id) } ?? readURL)
+    }
+
+    @ViewBuilder var body: some View {
+        let lead = entry.state == .stories ? entry.snapshot.stories.first : nil
+        if let st = lead, !isLogoFile(st.imageFile), let f = st.imageFile, let img = entry.images[f] {
+            photoCard(st, img)
+        } else {
+            textCard(lead)
+        }
     }
 }
 
