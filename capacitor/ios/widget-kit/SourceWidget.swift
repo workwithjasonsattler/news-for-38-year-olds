@@ -29,12 +29,14 @@ private enum L {
     static let picGap: CGFloat = 12
     static let footerGap: CGFloat = 6
     static var chrome: CGFloat { top + header + footer + bottom + footerGap }
-    // Extra Large portrait (iOS 27): lead + four stories (version 1 as chosen)
-    static let xlLead: CGFloat = 124
-    static let xlLeadPic: CGFloat = 92
-    static let xlRowPic: CGFloat = 60
-    static let xlRowMax: CGFloat = 90
-    static let xlRowMin: CGFloat = 76
+    // Extra Large portrait (iOS 27), spec v8: a lead and three rows
+    static let xlLead: CGFloat = 176        // tall enough for 5 full lines at 22 pt
+    static let xlLeadMin: CGFloat = 136     // shorten the lead to 4 lines before dropping a row
+    static let xlLeadPic: CGFloat = 120
+    static let xlRowPic: CGFloat = 80
+    static let xlRowMax: CGFloat = 130
+    static let xlRowMin: CGFloat = 84       // 3 lines at 16 pt
+    static let xlInset: CGFloat = 6
     // Medium
     static let mTop: CGFloat = 12, mBottom: CGFloat = 12, mHeader: CGFloat = 22, mFooter: CGFloat = 14
     static var mChrome: CGFloat { mTop + mHeader + mFooter + mBottom }
@@ -403,9 +405,9 @@ private let readURL = URL(string: "source://read?top=1")!
 
 private enum Kind {
     case lead, leadMedium, row, leadXL, rowXL
-    var size: CGFloat { switch self { case .lead, .leadXL: return 20; case .leadMedium: return 18; case .row, .rowXL: return 16 } }
+    var size: CGFloat { switch self { case .lead: return 20; case .leadXL: return 22; case .leadMedium: return 18; case .row, .rowXL: return 16 } }
     var weight: Font.Weight { (self == .row || self == .rowXL) ? .medium : .semibold }
-    var vpad: CGFloat { switch self { case .row, .rowXL: return 5; case .leadXL: return 5; default: return 7 } }
+    var vpad: CGFloat { switch self { case .row, .rowXL: return 5; default: return 7 } }
 }
 
 private struct Meta: View {
@@ -458,15 +460,16 @@ private struct Pic: View {
                 }
                 .frame(width: size, height: size)
             } else {
+                // No picture and no logo: the SOURCE! art tile (ink tile, orange "!").
                 ZStack {
-                    Color.ink.opacity(0.08)
-                    Text(initials(outlet)).font(.system(size: size * 0.34, weight: .bold)).foregroundColor(.inkSoft)
+                    Color(red: 0.078, green: 0.086, blue: 0.106)
+                    Text("!").font(.system(size: size * 0.62, weight: .heavy)).foregroundColor(.signal)
                 }
                 .frame(width: size, height: size)
             }
         }
         .clipShape(shape)
-        .overlay(shape.stroke(Color.ink.opacity(isLogo || image == nil ? 0.12 : 0), lineWidth: 0.5))
+        .overlay(shape.stroke(Color.ink.opacity(isLogo ? 0.12 : (image == nil ? 0.18 : 0)), lineWidth: 0.5))
         .accessibilityHidden(true)
     }
 }
@@ -596,7 +599,7 @@ private func footerText(_ e: SourceEntry) -> String {
 struct LargeView: View {
     let entry: SourceEntry
     var maxStories: Int = 3
-    var xl = false          // Extra Large portrait: lead + four stories
+    var xl = false          // Extra Large portrait: a lead and three rows
 
     /// Heights planned to the real widget size, shared out evenly with the lead weighted 1.5 rows.
     /// Content is centered in each row, so spare height becomes even air, never a gap under the text.
@@ -607,9 +610,16 @@ struct LargeView: View {
             while n >= 1 {
                 if n == 1 { return (1, min(space, 200), L.xlRowMin) }
                 let rows = CGFloat(n - 1)
-                let r = min(L.xlRowMax, (space - L.xlLead) / rows)
-                if r >= L.xlRowMin { return (n, L.xlLead, r) }
-                n -= 1
+                // Rows share the leftover height (up to xlRowMax) so the page is full, with no gap above the footer.
+                var f = L.xlLead
+                var r = min(L.xlRowMax, (space - f) / rows)
+                if r < L.xlRowMin {
+                    // Not enough room: shorten the lead first (5 lines to 4), then give up a row.
+                    f = space - rows * L.xlRowMin
+                    r = L.xlRowMin
+                    if f < L.xlLeadMin { n -= 1; continue }
+                }
+                return (n, f, r)
             }
         }
         while n >= 1 {
@@ -645,8 +655,8 @@ struct LargeView: View {
                             StoryRow(story: st, image: st.imageFile.flatMap { entry.images[$0] }, isLogo: isLogoFile(st.imageFile), now: now,
                                      kind: i == 0 ? (xl ? .leadXL : .lead) : (xl ? .rowXL : .row),
                                      height: i == 0 ? plan.f : plan.r,
-                                     picSize: i == 0 ? min(xl ? L.xlLeadPic : L.leadPic, plan.f - 2 * L.picInset)
-                                                     : min(xl ? L.xlRowPic : L.rowPic, plan.r - 2 * L.picInset))
+                                     picSize: i == 0 ? min(xl ? L.xlLeadPic : L.leadPic, plan.f - 2 * (xl ? L.xlInset : L.picInset))
+                                                     : min(xl ? L.xlRowPic : L.rowPic, plan.r - 2 * (xl ? L.xlInset : L.picInset)))
                         }
                         .overlay(alignment: .top) { if i > 0 { Hairline() } }
                     }
@@ -801,7 +811,7 @@ struct EntryView: View {
     var body: some View {
         Group {
             if isXLPortrait(family) {
-                LargeView(entry: entry, maxStories: 5, xl: true)     // iOS 27 full-page size
+                LargeView(entry: entry, maxStories: 4, xl: true)     // iOS 27 full-page size
             } else {
                 switch family {
                 case .systemSmall: SmallView(entry: entry)
@@ -843,7 +853,7 @@ extension WidgetConfiguration {
 
 struct SourceTopStoriesWidget: Widget {
     // New kind (three sizes now): remove the old test widget and add this one.
-    let kind = "SourceTopStories"
+    let kind = "SourceTopStories2"
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: Provider()) { entry in
             EntryView(entry: entry)
