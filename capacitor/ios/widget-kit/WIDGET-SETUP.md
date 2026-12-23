@@ -61,8 +61,7 @@ The old kinds (`SourceTopStoriesLarge`) are gone: remove the old widget from the
 ## Dec 22: Extra Large portrait (iPhone, iOS 27) and sample photos
 - The iPhone full-page size is the new family `systemExtraLargePortrait` (iOS 27 SDK), not `systemExtraLarge`
   (that one is iPad landscape and was removed from this widget).
-- It is behind a build flag so the widget still builds in Xcode 26. To turn it on in Xcode 27:
-  widget extension target, Build Settings, "Other Swift Flags", add `-DSOURCE_XL_PORTRAIT`.
+- Dec 23: the build flag is gone. Build with Xcode 27 or later. The size shows only on an iOS 27 device or simulator.
 - Layout (version 1 as chosen): the lead (up to 4 lines at 20 pt, 92 pt picture) plus four stories (up to 2 lines at 16 pt, 60 pt pictures).
 - The gallery's sample fallback uses public-domain NASA photos from Wikimedia Commons (fetched when the gallery
   opens; ink tiles if offline). The gallery still shows the real top stories first when the server answers.

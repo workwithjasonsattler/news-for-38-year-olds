@@ -781,22 +781,15 @@ struct SmallView: View {
 }
 
 // MARK: Extra Large portrait (iOS 27 full-page size)
-// Needs the iOS 27 SDK (Xcode 27). Until then the widget builds without it. To turn it on, add
-// -DSOURCE_XL_PORTRAIT to "Other Swift Flags" on the widget extension target (see WIDGET-SETUP.md).
-#if SOURCE_XL_PORTRAIT
+// Needs the iOS 27 SDK (Xcode 27 or later). The size is only offered on iOS 27 or later.
 private func isXLPortrait(_ f: WidgetFamily) -> Bool {
     if #available(iOS 27.0, *) { return f == .systemExtraLargePortrait }
     return false
 }
-#else
-private func isXLPortrait(_ f: WidgetFamily) -> Bool { false }
-#endif
 
 private func widgetFamilies() -> [WidgetFamily] {
     var f: [WidgetFamily] = [.systemSmall, .systemMedium, .systemLarge]
-    #if SOURCE_XL_PORTRAIT
     if #available(iOS 27.0, *) { f.append(.systemExtraLargePortrait) }
-    #endif
     return f
 }
 
