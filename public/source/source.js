@@ -499,6 +499,25 @@
     return `<span class="outlet-chip"><span class="outlet-avatar" style="background:hsl(${outletHue(label)} 55% 42%)">${escapeHtml(initial)}</span>${escapeHtml(label)}</span>`;
   }
 
+  // Play > Videos: real channel logos. A video's channel logo is the YouTube channel avatar the server passes
+  // along (curated channels); otherwise the outlet logo the server already collects; initials if neither loads.
+  function channelLogoUrl(d) {
+    const n = (d.outlet || d.source || "").trim();
+    return d.channel_logo || (n ? `/api/logo?o=${encodeURIComponent(n)}` : "");
+  }
+  function outletChipD(d) {
+    if (!d.is_video) return outletChipD(d);
+    const label = (d.outlet || d.source || "Unknown").trim();
+    const src = channelLogoUrl(d);
+    if (!src) return outletChip(label);
+    const ini = `<span class=&quot;outlet-avatar&quot; style=&quot;background:hsl(${outletHue(label)} 55% 42%)&quot;>${escapeHtml(label.charAt(0).toUpperCase() || "?")}</span>`;
+    return `<span class="outlet-chip"><img class="outlet-avatar outlet-logo" src="${escapeHtml(src)}" alt="" loading="lazy" onerror="this.outerHTML='${ini}'">${escapeHtml(label)}</span>`;
+  }
+  // The lead video picture: ask for the largest YouTube still, fall back to the one we were given.
+  function ytBig(u) {
+    return /^https:\/\/i\d?\.ytimg\.com\/vi\//.test(u || "") ? u.replace(/\/(default|mqdefault|hqdefault|sddefault)\.jpg(\?.*)?$/, "/maxresdefault.jpg") : u;
+  }
+
   // Per-article tip/subscribe support link. Tip beats subscribe — only
   // one ever shown, since a tip_url usually implies a subscribe path
   // exists too and showing both is redundant (same priority rule
@@ -521,7 +540,7 @@
   // video cards render on screen at once.
   function videoShareButton(d) {
     if (!d.link) return "";
-    return `<button class="video-share-btn" data-share-url="${escapeHtml(d.link)}" data-share-title="${escapeHtml(d.title || d.headline || "")}">Share ↗</button>`;
+    return `<button class="video-share-btn vq-share" type="button" aria-label="Share" data-share-url="${escapeHtml(d.link)}" data-share-title="${escapeHtml(d.title || d.headline || "")}"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M8 7l4-4 4 4M5 11v8a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-8"/></svg></button>`;
   }
 
   function wireVideoShareButtons(root) {
@@ -532,20 +551,22 @@
     });
   }
 
-  function videoSupportBand(d) {
-    if (!d.is_video) return "";
+  // Videos no longer get a Save / Share / Support band above the picture. The same actions sit as a quiet
+  // icon row under the headline (see videoQuietActions).
+  function videoSupportBand(d) { return ""; }
+
+  function videoQuietActions(d, cls) {
     const url = d.tip_url || d.subscribe_url;
-    const support = url
-      ? `<a class="video-support-btn" href="${escapeHtml(url)}" target="_blank" rel="noopener">Support</a>`
-      : "";
-    return `<div class="video-band">${saveButton(d)}${videoShareButton(d)}${support}</div>`;
+    const support = url ? `<a class="video-support-btn vq-support" href="${escapeHtml(url)}" target="_blank" rel="noopener">Support</a>` : "";
+    const save = saveButton(d).replace('class="save-btn"', 'class="save-btn vq-save" aria-label="Save for later"');
+    return `<div class="vq-actions ${cls || ""}">${save}${videoShareButton(d)}${support}${tuneButton(d, "video-tune")}</div>`;
   }
 
   // Bottom action row for every card shape. Videos get Save/Support in the
   // top band instead, so only the Follow control stays down here.
   function cardActionsHtml(d, withShare) {
     if (d.is_podcast) return `${saveButton(d)}${withShare ? storyShareButton(d) : ""}${tuneButton(d, "video-tune")}`;
-    return d.is_video ? tuneButton(d, "video-tune") : `${tipSubscribeBadge(d)}${sprayAddButton(d)}${saveButton(d)}${withShare ? storyShareButton(d) : ""}${tuneButton(d)}`;
+    return d.is_video ? videoQuietActions(d) : `${tipSubscribeBadge(d)}${sprayAddButton(d)}${saveButton(d)}${withShare ? storyShareButton(d) : ""}${tuneButton(d)}`;
   }
 
   // Headlines Only is the one view that shows no excerpt, so a tap on the
@@ -1366,10 +1387,15 @@
     const tops = names.filter(n => edits[n] === "top").slice(0, 10);
     const shown = (tops.length ? tops : names).slice(0, 10);
     const what = pod ? "show" : "channel", ep = pod ? "episode" : "video";
+    const logoFor = n => { const hit = list.find(d => videoChannelOf(d) === n && d.channel_logo); return hit ? hit.channel_logo : ""; };
     const tiles = shown.map(n => {
       const newest = list.find(d => videoChannelOf(d) === n);
       const fresh = newest && (Date.parse(newest.date) || 0) > (seen[n] || 0) && Object.keys(seen).length > 0;
-      const art = pod && newest && newest.image_url ? `<img class="tile-art" src="${escapeHtml(newest.image_url)}" alt="" loading="lazy" onerror="this.remove()">` : "";
+      // Channels: the YouTube channel logo, then the outlet logo. Shows: the outlet's show art, then the newest episode's art.
+      const outletLogo = `/api/logo?o=${encodeURIComponent(n)}`;
+      const primary = pod ? outletLogo : (logoFor(n) || outletLogo);
+      const fallback = pod ? ((newest && newest.image_url) || "") : (logoFor(n) ? outletLogo : "");
+      const art = `<img class="tile-art" src="${escapeHtml(primary)}" data-fb="${escapeHtml(fallback)}" alt="" loading="lazy" onerror="if(this.dataset.fb){var f=this.dataset.fb;this.dataset.fb='';this.src=f}else{this.remove()}">`;
       return `<button type="button" class="story-tile${podFilter === n ? " is-active" : ""}" data-podshow="${escapeHtml(n)}" aria-pressed="${podFilter === n}"><span class="story-tile-box" style="background:${storyTileColor(n)}">${escapeHtml(storyInitials(n))}${art}${fresh ? '<span class="story-dot"></span>' : ""}</span><span class="story-tile-name">${escapeHtml(n)}</span></button>`;
     }).join("");
     const plus = `<button type="button" class="story-tile story-tile-add" data-tileadd="${pod ? "pod" : "vid"}" aria-label="Add a ${what}"><span class="story-tile-box story-tile-plus">+</span><span class="story-tile-name">Add</span></button>`;
@@ -1401,9 +1427,11 @@
   function vidItemHtml(d) {
     const title = d.title || d.headline || "";
     const ch = d.outlet || d.source || "";
-    const ini = `<span class="vid-thumb vid-thumb-ini" style="background:${storyTileColor(ch)}">${escapeHtml(storyInitials(ch))}</span>`;
-    const pic = d.image_url ? `<img class="vid-thumb" src="${escapeHtml(d.image_url)}" alt="" loading="lazy" onerror="this.outerHTML='<span class=&quot;vid-thumb vid-thumb-ini&quot; style=&quot;background:${storyTileColor(ch)}&quot;>${escapeHtml(storyInitials(ch))}</span>'">` : ini;
-    return `<div class="pod-item vid-item"><a class="pod-main" href="${escapeHtml(d.link || "#")}" target="_blank" rel="noopener">${pic}<span class="pod-body"><span class="pod-meta">${escapeHtml(ch)} \u00b7 ${relTime(d.date)}</span><span class="pod-title">${newDotHtml(d)}${escapeHtml(title)}</span></span></a><div class="pod-actions">${saveButton(d)}${storyShareButton(d)}${tuneButton(d, "video-tune")}</div></div>`;
+    const iniHtml = `<span class="vid-thumb vid-thumb-ini" style="background:${storyTileColor(ch)}">${escapeHtml(storyInitials(ch))}</span>`;
+    const pic = d.image_url ? `<img class="vid-thumb" src="${escapeHtml(d.image_url)}" alt="" loading="lazy" onerror="this.outerHTML='<span class=&quot;vid-thumb vid-thumb-ini&quot; style=&quot;background:${storyTileColor(ch)}&quot;>${escapeHtml(storyInitials(ch))}</span>'">` : iniHtml;
+    const logo = channelLogoUrl(d);
+    const mark = logo ? `<img class="vq-mark" src="${escapeHtml(logo)}" alt="" loading="lazy" onerror="this.remove()">` : "";
+    return `<div class="pod-item vid-item"><a class="pod-main" href="${escapeHtml(d.link || "#")}" target="_blank" rel="noopener">${pic}<span class="pod-body"><span class="pod-meta">${mark}${escapeHtml(ch)} \u00b7 ${relTime(d.date)}</span><span class="pod-title">${newDotHtml(d)}${escapeHtml(title)}</span></span></a>${videoQuietActions(d, "pod-actions")}</div>`;
   }
   function podItemHtml(d) {
     const title = d.title || d.headline || "";
@@ -2709,6 +2737,7 @@
         link: v.url,
         image_url: v.thumbnail,
         outlet: v.channel,
+        channel_logo: v.channelThumbnail || "",
         date: v.published_at,
         excerpt: "",
         is_video: true,
@@ -3938,7 +3967,7 @@
     pane.innerHTML = `
       ${d.image_url ? `<img class="reader-image${scrollMode ? " reader-image-scroll" : ""}" src="${escapeHtml(d.image_url)}" alt="" loading="lazy">` : ""}
       <div class="reader-body${noImage ? " reader-body-textonly" : ""}${scrollMode ? " reader-body-scroll" : ""}">
-        <div class="card-meta">${outletChip(d.outlet || d.source)}<span>${relTime(d.date)}</span>${paywallBadgePlaceholder(d.id)}</div>
+        <div class="card-meta">${outletChipD(d)}<span>${relTime(d.date)}</span>${paywallBadgePlaceholder(d.id)}</div>
         <h2 class="reader-title${noImage ? " reader-title-large" : ""}${scrollMode ? " reader-title-scroll" : ""}">${d.link ? `<a class="reader-title-link" href="${escapeHtml(d.link)}" target="_blank" rel="noopener">${escapeHtml(title)}</a>` : escapeHtml(title)}</h2>
         ${excerpt ? `<p class="reader-excerpt${scrollMode ? " reader-excerpt-scroll" : ""}">${escapeHtml(excerpt)}</p>` : ""}
         ${scrollMode && discussUrl ? `<a class="reader-discuss-scroll" href="${escapeHtml(discussUrl)}" target="_blank" rel="noopener">See the conversation on Bluesky ↗</a>` : ""}
@@ -4327,7 +4356,7 @@
               ${hasImage ? `src="${escapeHtml(d.image_url)}"` : ""} loading="lazy"
               onerror="this.classList.remove('loaded')">
             <span class="feed-item-text">
-              <span class="feed-item-meta">${outletChip(d.outlet || d.source)}<span>${relTime(d.date)}</span>${paywallBadgePlaceholder(d.id)}</span>
+              <span class="feed-item-meta">${outletChipD(d)}<span>${relTime(d.date)}</span>${paywallBadgePlaceholder(d.id)}</span>
               <span class="feed-item-title feed-item-title-lg">${escapeHtml(title)}</span>
               ${excerpt ? `<span class="feed-item-excerpt feed-item-excerpt-lg">${escapeHtml(excerpt)}</span>` : ""}
               ${discussUrl ? `<span class="feed-item-discuss">See the conversation on Bluesky ↗</span>` : ""}
@@ -4342,7 +4371,7 @@
             ${hasImage ? `src="${escapeHtml(d.image_url)}"` : ""} loading="lazy"
             onerror="this.classList.remove('loaded')">
           <span class="feed-item-text">
-            <span class="feed-item-meta">${outletChip(d.outlet || d.source)}<span>${relTime(d.date)}</span>${paywallBadgePlaceholder(d.id)}</span>
+            <span class="feed-item-meta">${outletChipD(d)}<span>${relTime(d.date)}</span>${paywallBadgePlaceholder(d.id)}</span>
             <span class="feed-item-title">${escapeHtml(title)}</span>
             ${excerpt ? `<span class="feed-item-excerpt">${escapeHtml(excerpt)}</span>` : ""}
           </span>
@@ -4416,9 +4445,9 @@
         <div class="card card-scroll">
           ${videoSupportBand(d)}
           <a class="card-link" href="${escapeHtml(d.link || "#")}" target="_blank" rel="noopener">
-            ${hasImage ? `<div class="card-scroll-media"><img class="card-thumb loaded" id="thumb-${d.id}" src="${escapeHtml(d.image_url)}" alt="" loading="lazy" onerror="n38DropPicture(this.closest('.card-scroll-media'))"></div>` : `<img class="card-thumb" id="thumb-${d.id}" alt="" loading="lazy" onerror="this.remove()" style="display:none;">`}
+            ${hasImage ? `<div class="card-scroll-media"><img class="card-thumb loaded" id="thumb-${d.id}" src="${escapeHtml(d.is_video ? ytBig(d.image_url) : d.image_url)}"${d.is_video && ytBig(d.image_url) !== d.image_url ? ` data-fb="${escapeHtml(d.image_url)}" onload="if(this.naturalWidth&&this.naturalWidth<=160&&this.dataset.fb&&this.src!==this.dataset.fb){this.src=this.dataset.fb}"` : ""} alt="" loading="lazy" onerror="if(this.dataset.fb&&this.src!==this.dataset.fb){this.src=this.dataset.fb}else{n38DropPicture(this.closest('.card-scroll-media'))}"></div>` : `<img class="card-thumb" id="thumb-${d.id}" alt="" loading="lazy" onerror="this.remove()" style="display:none;">`}
             <div class="card-scroll-body${hasImage ? "" : " card-scroll-body-textonly"}">
-              <div class="card-scroll-meta">${outletChip(d.outlet || d.source)}<span>${relTime(d.date)}</span>${paywallBadgePlaceholder(d.id)}</div>
+              <div class="card-scroll-meta">${outletChipD(d)}<span>${relTime(d.date)}</span>${paywallBadgePlaceholder(d.id)}</div>
               <div class="card-scroll-title">${newDotHtml(d)}${escapeHtml(title)}</div>
               ${excerpt ? `<div class="card-scroll-excerpt">${escapeHtml(excerpt)}</div>` : ""}
             </div>
@@ -4430,9 +4459,11 @@
 
     const excerpt = headlinesOnly ? "" : (d.excerpt || "").trim().slice(0, 280);
     const hasImage = !headlinesOnly && !!d.image_url;
+    const bigSrc = (d.is_video && featured) ? ytBig(d.image_url) : d.image_url;
+    const fbAttr = (bigSrc && bigSrc !== d.image_url) ? ` data-fb="${escapeHtml(d.image_url)}" onload="if(this.naturalWidth&&this.naturalWidth<=160&&this.dataset.fb&&this.src!==this.dataset.fb){this.src=this.dataset.fb}"` : "";
     const thumb = headlinesOnly ? "" : `<img class="card-thumb${hasImage ? " loaded" : ""}" id="thumb-${d.id}" alt=""
-        ${hasImage ? `src="${escapeHtml(d.image_url)}"` : ""} loading="lazy"
-        onerror="this.classList.remove('loaded')">`;
+        ${hasImage ? `src="${escapeHtml(bigSrc)}"` : ""}${fbAttr} loading="lazy"
+        onerror="if(this.dataset.fb&&this.src!==this.dataset.fb){this.src=this.dataset.fb}else{this.classList.remove('loaded')}">`;
 
     if (featured) {
       return `
@@ -4440,7 +4471,7 @@
           ${videoSupportBand(d)}
           <a class="card-link" href="${escapeHtml(d.link || "#")}" target="_blank" rel="noopener">
             ${headlinesOnly ? "" : `<div class="card-featured-media">${thumb}</div>`}
-            <div class="card-meta">${outletChip(d.outlet || d.source)}<span>${relTime(d.date)}</span>${paywallBadgePlaceholder(d.id)}</div>
+            <div class="card-meta">${outletChipD(d)}<span>${relTime(d.date)}</span>${paywallBadgePlaceholder(d.id)}</div>
             <div class="card-title">${newDotHtml(d)}${escapeHtml(title)}</div>
             ${excerpt ? `<div class="card-excerpt">${escapeHtml(excerpt)}</div>` : ""}
           </a>
@@ -4455,7 +4486,7 @@
         <div class="card card-headlines-only">
           ${videoSupportBand(d)}
           <a class="card-link" href="${escapeHtml(d.link || "#")}" target="_blank" rel="noopener">
-            <div class="card-meta">${outletChip(d.outlet || d.source)}<span>${relTime(d.date)}</span>${paywallBadgePlaceholder(d.id)}</div>
+            <div class="card-meta">${outletChipD(d)}<span>${relTime(d.date)}</span>${paywallBadgePlaceholder(d.id)}</div>
             <div class="card-title">${newDotHtml(d)}${escapeHtml(title)}</div>
           </a>
           ${d.is_video ? "" : cardExpandHtml(d)}
@@ -4467,7 +4498,7 @@
     return `
       <div class="card">
         ${videoSupportBand(d)}
-        <div class="card-meta">${outletChip(d.outlet || d.source)}<span>${relTime(d.date)}</span>${paywallBadgePlaceholder(d.id)}</div>
+        <div class="card-meta">${outletChipD(d)}<span>${relTime(d.date)}</span>${paywallBadgePlaceholder(d.id)}</div>
         <a class="card-link" href="${escapeHtml(d.link || "#")}" target="_blank" rel="noopener">
           <div class="card-body">
             <div class="card-text">

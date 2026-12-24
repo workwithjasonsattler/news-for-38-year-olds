@@ -7327,7 +7327,7 @@ async function resolveYoutubeUploadsPlaylist(identifier) {
   const result = {
     playlistId: channel.contentDetails?.relatedPlaylists?.uploads,
     channelTitle: channel.snippet?.title || identifier,
-    thumbnail: channel.snippet?.thumbnails?.default?.url || "",
+    thumbnail: channel.snippet?.thumbnails?.medium?.url || channel.snippet?.thumbnails?.default?.url || "",
     cachedAt: Date.now(),
   };
   if (!result.playlistId) throw new Error(`No uploads playlist for "${identifier}"`);
@@ -7348,7 +7348,7 @@ async function fetchChannelVideos(identifier, outletName) {
       channel: outletName || channelTitle,
       channelThumbnail: channelThumb,
       title: s.title || "",
-      thumbnail: s.thumbnails?.medium?.url || s.thumbnails?.default?.url || "",
+      thumbnail: s.thumbnails?.maxres?.url || s.thumbnails?.high?.url || s.thumbnails?.medium?.url || s.thumbnails?.default?.url || "",
       url: videoId ? `https://www.youtube.com/watch?v=${videoId}` : null,
       published_at: s.publishedAt || null,
     };

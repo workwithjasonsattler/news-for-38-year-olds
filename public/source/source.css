@@ -3786,3 +3786,20 @@ html, body { overflow-x: clip; max-width: 100%; }
 .vid-item .pod-actions { margin-left: 124px; }
 .pod-actions > * { min-height: 44px; }
 .tip-badge, .video-support-btn, .mc-support, .tip-btn { text-decoration: underline; text-underline-offset: 2px; }
+
+
+/* Play > Videos: quiet icon row under the headline (Dec 23). Targets stay 44px. */
+.vq-actions { display: flex; align-items: center; gap: 0; padding: 0 8px 8px 4px; }
+.vq-actions > * { min-height: 44px; min-width: 44px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; margin: 0 !important; }
+.vq-actions .save-btn.vq-save, .vq-actions .video-share-btn.vq-share { border: 0; background: transparent; color: var(--ink-muted); padding: 0; border-radius: 10px; }
+.vq-actions .save-btn.vq-save { font-size: 0; }
+.vq-actions .save-btn.vq-save::before { content: "\2606"; font-size: 24px; line-height: 1; }
+.vq-actions .save-btn.vq-save.save-btn-done { color: var(--ink); }
+.vq-actions .save-btn.vq-save.save-btn-done::before { content: "\2605"; }
+.vq-actions .video-share-btn.vq-share:hover, .vq-actions .save-btn.vq-save:hover { color: var(--ink); }
+.vq-actions .vq-support { border: 0; background: transparent; padding: 0 10px; font-size: 13px; font-weight: 500; color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+.vq-actions .tune-btn { margin-left: auto !important; border: 0; background: transparent; color: var(--ink-muted); }
+.vid-item .vq-actions.pod-actions { margin-left: 124px; padding: 0 0 2px; flex-wrap: nowrap; }
+.vq-mark { width: 16px; height: 16px; border-radius: 4px; object-fit: cover; vertical-align: -3px; margin-right: 5px; background: #fff; }
+.outlet-avatar.outlet-logo { object-fit: cover; background: #fff; }
+.story-tile-box .tile-art { background: #fff; }
