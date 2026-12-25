@@ -3803,3 +3803,16 @@ html, body { overflow-x: clip; max-width: 100%; }
 .vq-mark { width: 16px; height: 16px; border-radius: 4px; object-fit: cover; vertical-align: -3px; margin-right: 5px; background: #fff; }
 .outlet-avatar.outlet-logo { object-fit: cover; background: #fff; }
 .story-tile-box .tile-art { background: #fff; }
+
+/* Share tab */
+.share-head { display:flex; justify-content:space-between; align-items:center; }
+.share-h { font-family:var(--display); font-size:20px; margin:22px 0 10px; }
+.share-link { background:none; border:0; padding:0 4px; min-height:44px; color:var(--ink); text-decoration:underline; font:inherit; cursor:pointer; }
+.share-tab a.on-link, .share-tab .link-toggle { color:var(--ink); text-decoration:underline; }
+.share-tab #youDidReadRow { padding:22px 18px; margin:22px 0 0 !important; }
+.share-tab .notes-title { font-size:22px; }
+.rack { display:flex; align-items:center; gap:10px; padding:14px 0; border-bottom:1px solid var(--line); }
+.rack-text { flex:1; min-width:0; }
+.rack-name { font-weight:600; }
+.rack-detail { font-size:13px; color:var(--ink-muted); }
+.rack .btn { min-height:44px; }

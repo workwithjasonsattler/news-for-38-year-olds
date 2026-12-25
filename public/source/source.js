@@ -7099,63 +7099,76 @@
   });
 
   let actionsExpanded = false;
-  let onTrendExpanded = false;
-  const ON_TREND_COLLAPSED_COUNT = 5;
+
+  const HIDE_ACTIONS_KEY = "source_share_actions_hidden";
+  function actionsHidden() { try { return localStorage.getItem(HIDE_ACTIONS_KEY) === "1"; } catch (_) { return false; } }
+
+  function rackHtml(title, detail, buttons) {
+    return `<div class="rack"><div class="rack-text"><div class="rack-name">${title}</div><div class="rack-detail">${detail}</div></div>${buttons}</div>`;
+  }
+
+  function racksHtml(topNames, packs, custom) {
+    const n = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
+    let html = `<h2 class="share-h">Your racks</h2>`;
+    html += rackHtml("News sources", topNames.length ? escapeHtml(topNames.join(", ")) : "Pick your top sources to share them.",
+      `<button type="button" class="share-link top-pub-edit">Edit</button>${topNames.length ? `<button type="button" class="btn" id="shareSources">Share</button>` : ""}`);
+    const shows = custom.filter(c => c.is_podcast).length;
+    const channels = custom.filter(c => c.is_video).length;
+    html += rackHtml("Podcasts", shows ? `${n(shows, "show")} you added. Sharing isn\u2019t ready yet.` : "Add a show in Play.", "");
+    html += rackHtml("Channels", channels ? `${n(channels, "channel")} you added. Sharing isn\u2019t ready yet.` : "Add a channel in Play.", "");
+    packs.forEach(m => {
+      html += rackHtml(escapeHtml(m.name), m.is_public ? "Pack" : "Private Pack. Make it public in Your Packs to share it.",
+        m.is_public ? `<button type="button" class="btn share-pack" data-slug="${escapeHtml(m.slug)}" data-name="${escapeHtml(m.name)}">Share</button>` : "");
+    });
+    return html;
+  }
+
+  async function shareSourceList(btn) {
+    if (!requireSignIn("Sign in to share your list.", () => btn.click())) return;
+    btn.disabled = true;
+    try {
+      const old = await api("/api/my/top-list");
+      const r = await api("/api/my/top-list", { method: "PUT", body: JSON.stringify({ names: topPublicationNames(), is_public: true, byline: (old && old.list && old.list.byline) || "" }) });
+      await doShare(location.origin + "/source/?top=" + r.list.slug, "The publications I read first");
+    } catch (e) { toast((e && e.message) || "Couldn\u2019t share the list."); }
+    btn.disabled = false;
+  }
 
   async function renderBuzz() {
     const main = document.getElementById("main");
-    main.innerHTML = stateBlock({ title: "SCANNING CHATTER", body: "Pulling the signal off Bluesky...", spin: true });
-    const [actionsResult, postsResult, chatterResult] = await Promise.allSettled([
+    main.innerHTML = stateBlock({ spin: true });
+    const [actionsResult, postsResult, packsResult, customResult] = await Promise.allSettled([
       api("/api/actions-feed"),
       fetchBlueskyPopularCached(),
-      api("/api/nerve-center/chatter"),
+      loadMyMixes(true),
+      currentUser ? api("/api/my/custom-sources") : Promise.resolve([]),
     ]);
+    const list = r => r.status === "fulfilled" && Array.isArray(r.value) ? r.value : [];
+    const actions = list(actionsResult), posts = list(postsResult), custom = list(customResult);
+    const packs = list(packsResult).filter(m => !m.is_official && !m.is_my_feed);
 
-    const actions = actionsResult.status === "fulfilled" && Array.isArray(actionsResult.value) ? actionsResult.value : [];
-    const posts = postsResult.status === "fulfilled" && Array.isArray(postsResult.value) ? postsResult.value : [];
-    const stories = chatterResult.status === "fulfilled" && Array.isArray(chatterResult.value) ? chatterResult.value : [];
-
-    // Phones get the reader's top publications at the top of Buzz (desktop has
-    // them in the right rail). They show even when the chatter feeds are quiet.
-    const notesRowHtml = youDidReadRowHtml();
-    const topPubsHtml = getLayoutMode() !== "desktop"
-      ? `<div class="section-label">YOUR TOP PUBLICATIONS <button type="button" class="btn top-pub-edit">Edit</button></div><div class="top-pubs">${topPublicationsBodyHtml(await topPublicationRows())}</div>`
-      : "";
-    if (actions.length === 0 && posts.length === 0 && stories.length === 0) {
-      main.innerHTML = `<div class="source-single-col-screen">${notesRowHtml}${topPubsHtml}</div>` + stateBlock({ glyph: "∅", title: "QUIET RIGHT NOW", body: "No chatter picked up in the current window." });
-      return;
-    }
-
-    let html = `<div class="source-single-col-screen">`;
-    html += notesRowHtml;
-    html += topPubsHtml;
+    let html = `<div class="source-single-col-screen share-tab">`;
     if (actions.length > 0) {
-      html += `<div class="section-label">WHAT YOU CAN DO</div>` + renderActionsSection(actions);
+      html += actionsHidden()
+        ? `<button type="button" class="share-link" id="actionsShow">Show What you can do</button>`
+        : `<div class="share-head"><h2 class="share-h">What you can do</h2><button type="button" class="share-link" id="actionsHide">Hide</button></div>${renderActionsSection(actions)}`;
     }
-    if (stories.length > 0) {
-      html += `<div class="section-label">ON TREND</div><p class="section-sub">Who's covering today's top stories</p>` + renderOnTrendSection(stories);
-    }
+    html += youDidReadRowHtml();
+    html += racksHtml(topPublicationNames(), packs, custom);
     if (posts.length > 0) {
       const scrollMode = getReadDisplay() === "scroll";
-      html += `<div class="section-label">TRENDING ON BLUESKY</div><p class="section-sub">Individual posts, not grouped by story</p>` + posts.slice(0, 40).map(p => renderBluePost(p, scrollMode ? "card-scroll-post" : "")).join("");
+      html += `<h2 class="share-h">Trending on Bluesky</h2><p class="section-sub">Individual posts, not grouped by story</p>` + posts.slice(0, 40).map(p => renderBluePost(p, scrollMode ? "card-scroll-post" : "")).join("");
     }
-    html += `</div>`;
-    main.innerHTML = html;
+    main.innerHTML = html + `</div>`;
 
-    const actionsToggle = document.getElementById("actionsExpandToggle");
-    if (actionsToggle) {
-      actionsToggle.addEventListener("click", () => {
-        actionsExpanded = !actionsExpanded;
-        renderBuzz();
-      });
-    }
-    const onTrendToggle = document.getElementById("onTrendExpandToggle");
-    if (onTrendToggle) {
-      onTrendToggle.addEventListener("click", () => {
-        onTrendExpanded = !onTrendExpanded;
-        renderBuzz();
-      });
-    }
+    const on = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener("click", () => fn(el)); };
+    const setHidden = v => { try { localStorage.setItem(HIDE_ACTIONS_KEY, v); } catch (_) {} renderBuzz(); };
+    on("actionsHide", () => setHidden("1"));
+    on("actionsShow", () => setHidden("0"));
+    on("actionsExpandToggle", () => { actionsExpanded = !actionsExpanded; renderBuzz(); });
+    on("shareSources", shareSourceList);
+    main.querySelectorAll(".share-pack").forEach(el => el.addEventListener("click", () =>
+      doShare(location.origin + "/source/?pack=" + encodeURIComponent(el.dataset.slug), el.dataset.name)));
   }
 
   function renderActionsSection(actions) {
@@ -7186,26 +7199,6 @@
       } else {
         html += `<button class="link-toggle" id="actionsExpandToggle">See ${rest.length} more from Rogan's List →</button>`;
       }
-    }
-    return html;
-  }
-
-  function renderOnTrendSection(stories) {
-    const shown = onTrendExpanded ? stories : stories.slice(0, ON_TREND_COLLAPSED_COUNT);
-    let html = shown.map(s => `
-      <div class="card">
-        <a class="card-link plain-row" href="${escapeHtml(s.storyLink || "#")}" target="_blank" rel="noopener"><strong>${escapeHtml(s.story || "")}</strong></a>
-        ${(s.chatter || []).map(c => `
-          <div class="on-trend-post">
-            ${outletChip(c.outlet || "")}
-            <div class="on-trend-post-text">${escapeHtml((c.text || "").slice(0, 200))}</div>
-            <a class="on-trend-post-link" href="${escapeHtml(c.blueskyUrl || "#")}" target="_blank" rel="noopener">See it on Bluesky ↗</a>
-          </div>`).join("")}
-      </div>`).join("");
-    if (stories.length > ON_TREND_COLLAPSED_COUNT) {
-      html += onTrendExpanded
-        ? `<button class="link-toggle" id="onTrendExpandToggle">Show less</button>`
-        : `<button class="link-toggle" id="onTrendExpandToggle">Show ${stories.length - ON_TREND_COLLAPSED_COUNT} more stories →</button>`;
     }
     return html;
   }
@@ -7437,8 +7430,7 @@
   function youDidReadRowHtml() {
     return `
       <button class="card you-sources-row" id="youDidReadRow" type="button" style="width:100%; text-align:left; cursor:pointer; margin-bottom:18px;">
-        <div class="card-meta"><span>NOTES</span></div>
-        <div class="card-title" style="margin-bottom:4px;">Your notes on stories \u203a</div>
+        <div class="card-title notes-title">Your notes on stories \u203a</div>
         <div class="section-sub" style="margin:0; font-size:13px;">What you made of the news. Private, and they stay attached to the story.</div>
       </button>`;
   }
