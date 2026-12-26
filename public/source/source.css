@@ -3816,3 +3816,5 @@ html, body { overflow-x: clip; max-width: 100%; }
 .rack-name { font-weight:600; }
 .rack-detail { font-size:13px; color:var(--ink-muted); }
 .rack .btn { min-height:44px; }
+.share-tab #youDidReadRow, .share-tab #youDidReadRow * { color:var(--ink); }
+.share-sub { font-size:16px; margin:16px 0 0; }

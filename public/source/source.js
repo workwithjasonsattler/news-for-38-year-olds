@@ -1058,6 +1058,7 @@
     return true;
   }
   function afterVideoChange() {
+    if (activeTab === "buzz") renderBuzz();
     if (activeTab === "videos") renderVideos({ quiet: true });
     refreshFeedCaption();
   }
@@ -6665,7 +6666,7 @@
     // Columns mode needs every inch of width for its columns for the same
     // reason, just more so. Hidden only while actually on Read in either
     // mode; reappears the moment either condition changes.
-    if (activeTab === "read" && (getReadDisplay() === "scroll" || getReadDisplay() === "columns" || readerFullscreen)) {
+    if (activeTab === "buzz" || (activeTab === "read" && (getReadDisplay() === "scroll" || getReadDisplay() === "columns" || readerFullscreen))) {
       el.hidden = true;
       if (resizer) resizer.hidden = true;
       return;
@@ -7112,15 +7113,44 @@
     let html = `<h2 class="share-h">Your racks</h2>`;
     html += rackHtml("News sources", topNames.length ? escapeHtml(topNames.join(", ")) : "Pick your top sources to share them.",
       `<button type="button" class="share-link top-pub-edit">Edit</button>${topNames.length ? `<button type="button" class="btn" id="shareSources">Share</button>` : ""}`);
-    const shows = custom.filter(c => c.is_podcast).length;
-    const channels = custom.filter(c => c.is_video).length;
-    html += rackHtml("Podcasts", shows ? `${n(shows, "show")} you added. Sharing isn\u2019t ready yet.` : "Add a show in Play.", "");
-    html += rackHtml("Channels", channels ? `${n(channels, "channel")} you added. Sharing isn\u2019t ready yet.` : "Add a channel in Play.", "");
-    packs.forEach(m => {
-      html += rackHtml(escapeHtml(m.name), m.is_public ? "Pack" : "Private Pack. Make it public in Your Packs to share it.",
-        m.is_public ? `<button type="button" class="btn share-pack" data-slug="${escapeHtml(m.slug)}" data-name="${escapeHtml(m.name)}">Share</button>` : "");
-    });
+    const shows = custom.filter(c => c.is_podcast);
+    const channels = custom.filter(c => c.is_video);
+    const share = (cls, extra) => `<button type="button" class="btn ${cls}"${extra || ""}>Share</button>`;
+    const listRack = (title, items, word, cls, empty) => rackHtml(title,
+      items.length ? escapeHtml(items.map(c => c.name).join(", ")) : empty,
+      `<button type="button" class="share-link" id="${cls}Edit">Edit</button>${items.length ? share("share-" + cls) : ""}`);
+    html += listRack("Podcasts", shows, "show", "shows", "Add a show.");
+    html += listRack("Channels", channels, "channel", "channels", "Add a channel.");
+    if (!packs.length) html += rackHtml("Packs", "Follow or make a Pack and it shows here.", `<button type="button" class="share-link" id="packsEdit">Edit</button>`);
+    else {
+      html += `<div class="share-head"><h3 class="share-sub">Packs</h3><button type="button" class="share-link" id="packsEdit">Edit</button></div>`;
+      packs.forEach(m => {
+        html += rackHtml(escapeHtml(m.name), m.is_public === false || m.is_public === 0 ? "Private" : "Pack",
+          share("share-pack", ` data-slug="${escapeHtml(m.slug)}" data-name="${escapeHtml(m.name)}" data-private="${m.is_public === false || m.is_public === 0 ? 1 : ""}"`));
+      });
+    }
     return html;
+  }
+
+  // Plain text through the phone's share sheet. Podcast feed addresses are left
+  // out on purpose: paid feeds carry a personal key in the address.
+  async function sharePlainList(title, lines) {
+    const text = `${title}\n${lines.join("\n")}`;
+    if (navigator.share) { try { await navigator.share({ title, text }); } catch (e) { /* cancelled */ } return; }
+    try { await navigator.clipboard.writeText(text); toast("List copied"); } catch (e) { toast("Couldn\u2019t copy the list."); }
+  }
+
+  async function sharePack(el) {
+    const { slug, name } = el.dataset;
+    if (el.dataset.private) {
+      if (!window.confirm(`Sharing makes \u201c${name}\u201d public. Anyone with the link can see it. Continue?`)) return;
+      try { await api("/api/mixes/" + encodeURIComponent(slug), { method: "PUT", body: JSON.stringify({ is_public: true }) }); }
+      catch (e) { toast((e && e.message) || "Couldn\u2019t share that Pack."); return; }
+      await renderBuzz();
+      toast("Pack is public. Tap Share again to send it.");
+      return;
+    }
+    await doShare(location.origin + "/source/?pack=" + encodeURIComponent(slug), name);
   }
 
   async function shareSourceList(btn) {
@@ -7137,15 +7167,19 @@
   async function renderBuzz() {
     const main = document.getElementById("main");
     main.innerHTML = stateBlock({ spin: true });
-    const [actionsResult, postsResult, packsResult, customResult] = await Promise.allSettled([
+    const [actionsResult, postsResult, packsResult, customResult, barResult] = await Promise.allSettled([
       api("/api/actions-feed"),
       fetchBlueskyPopularCached(),
       loadMyMixes(true),
       currentUser ? api("/api/my/custom-sources") : Promise.resolve([]),
+      loadSprayBar(true),
     ]);
     const list = r => r.status === "fulfilled" && Array.isArray(r.value) ? r.value : [];
     const actions = list(actionsResult), posts = list(postsResult), custom = list(customResult);
-    const packs = list(packsResult).filter(m => !m.is_official && !m.is_my_feed);
+    // Packs you made, then Packs you follow (followed ones are already public).
+    const own = list(packsResult).filter(m => !m.is_official && !m.is_my_feed);
+    const bar = barResult.status === "fulfilled" && barResult.value ? barResult.value.sprays || [] : [];
+    const packs = own.concat(bar.filter(b => !list(packsResult).some(m => m.slug === b.slug)));
 
     let html = `<div class="source-single-col-screen share-tab">`;
     if (actions.length > 0) {
@@ -7167,8 +7201,17 @@
     on("actionsShow", () => setHidden("0"));
     on("actionsExpandToggle", () => { actionsExpanded = !actionsExpanded; renderBuzz(); });
     on("shareSources", shareSourceList);
-    main.querySelectorAll(".share-pack").forEach(el => el.addEventListener("click", () =>
-      doShare(location.origin + "/source/?pack=" + encodeURIComponent(el.dataset.slug), el.dataset.name)));
+    main.querySelectorAll(".share-pack").forEach(el => el.addEventListener("click", () => sharePack(el)));
+    on("showsEdit", () => { if (requireSignIn("Sign in to add a podcast.", () => openAddPodcastSheet())) openAddPodcastSheet(); });
+    on("channelsEdit", () => startAddChannel());
+    on("packsEdit", () => { switchTab("sources"); });
+    main.querySelectorAll(".share-shows").forEach(el => el.addEventListener("click", () =>
+      sharePlainList("Podcasts I listen to", custom.filter(c => c.is_podcast).map(c => c.name))));
+    main.querySelectorAll(".share-channels").forEach(el => el.addEventListener("click", () =>
+      sharePlainList("Channels I watch", custom.filter(c => c.is_video).map(c => {
+        const id = String(c.feed_url || "").match(/channel_id=(UC[\w-]{22})/);
+        return id ? `${c.name} https://www.youtube.com/channel/${id[1]}` : c.name;
+      }))));
   }
 
   function renderActionsSection(actions) {
