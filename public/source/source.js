@@ -7132,9 +7132,9 @@
     const open = openRacks.has(kind);
     const labels = { top: "Top " + word, fold: "Showing fewer", hidden: "Hidden" };
     let html = `<div class="rack"><button type="button" class="rack-text rack-open" data-kind="${kind}" aria-expanded="${open}"><span class="rack-name">${title} ${open ? "\u25be" : "\u25b8"}</span><span class="rack-detail">${rows.length ? `${rows.length} ${word}${rows.length === 1 ? "" : "s"}` : "Nothing here yet."}</span></button>`
-      + `<button type="button" class="share-link" id="${kind === "podcasts" ? "showsEdit" : "channelsEdit"}">Edit</button>`
+      + `<button type="button" class="share-link rack-open" data-kind="${kind}" aria-expanded="${open}">${open ? "Done" : "Edit"}</button>`
       + (rows.length ? `<button type="button" class="btn share-${kind}">Share</button>` : "") + `</div>`;
-    if (open) html += rows.map((r, i) => {
+    if (open) html += `<div class="follow-row"><button type="button" class="share-link" id="${kind === "podcasts" ? "showsAdd" : "channelsAdd"}">+ Add a ${word}</button></div>` + rows.map((r, i) => {
       const mode = followMode(kind, r.name);
       return `<div class="follow-row"><div class="rack-text"><div>${escapeHtml(r.name)}</div>${mode === "on" ? "" : `<div class="rack-detail">${labels[mode] || ""}</div>`}</div><button type="button" class="follow-dots" data-kind="${kind}" data-i="${i}" aria-label="Options for ${escapeHtml(r.name)}">${DOTS_SVG}</button></div>`;
     }).join("");
@@ -7253,8 +7253,8 @@
     on("actionsExpandToggle", () => { actionsExpanded = !actionsExpanded; renderBuzz(); });
     on("shareSources", shareSourceList);
     main.querySelectorAll(".share-pack").forEach(el => el.addEventListener("click", () => sharePack(el)));
-    on("showsEdit", () => { if (requireSignIn("Sign in to add a podcast.", () => openAddPodcastSheet())) openAddPodcastSheet(); });
-    on("channelsEdit", () => startAddChannel());
+    on("showsAdd", () => { if (requireSignIn("Sign in to add a podcast.", () => openAddPodcastSheet())) openAddPodcastSheet(); });
+    on("channelsAdd", () => startAddChannel());
     on("packsEdit", () => { switchTab("sources"); });
     const shared = kind => follows[kind].filter(r => followMode(kind, r.name) !== "hidden");
     main.querySelectorAll(".share-podcasts").forEach(el => el.addEventListener("click", () =>
