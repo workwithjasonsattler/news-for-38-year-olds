@@ -7192,12 +7192,15 @@
     btn.disabled = false;
   }
 
-  // Best of Bluesky in the Top Stories look. Newest first: posts are never ranked.
+  // Best of Bluesky in the Top Stories look, in time order.
+  let blueskyShowAll = false;
   function blueskyTopHtml(posts) {
-    const five = posts.filter(d => d.link).sort((a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0)).slice(0, 5);
+    const all = posts.filter(d => d.link).sort((a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0));
+    const five = blueskyShowAll ? all : all.slice(0, 5);
     if (!five.length) return "";
-    return `<section class="bsk-top"><div class="rel-group plain top-head ts-head"><div class="ts-band"><span class="ts-band-title">BEST OF BLUESKY</span></div><div class="ts-rule">The five newest posts \u00b7 never ranked</div></div>`
-      + five.map((d, i) => `<a class="bsk-row" href="${escapeHtml(d.link)}" target="_blank" rel="noopener"><span class="bsk-num" aria-hidden="true">${i + 1}</span><span class="bsk-body"><span class="bsk-meta"><span>${escapeHtml(d.outlet || "")}</span><span>${d.date ? relTime(d.date) : ""}</span></span><span class="bsk-title">${escapeHtml(d.title)}</span></span></a>`).join("")
+    return `<section class="bsk-top"><div class="rel-group plain top-head ts-head"><div class="ts-band"><span class="ts-band-title">Best of Bluesky</span></div><div class="ts-rule">Top recent posts</div></div>`
+      + five.map(d => `<a class="bsk-row" href="${escapeHtml(d.link)}" target="_blank" rel="noopener"><span class="bsk-body"><span class="bsk-meta"><span>${escapeHtml(d.outlet || "")}</span><span>${d.date ? relTime(d.date) : ""}</span></span><span class="bsk-title">${escapeHtml(d.title)}</span></span></a>`).join("")
+      + (all.length > 5 ? `<button type="button" class="share-link" id="bskyAll">${blueskyShowAll ? "Show fewer" : "See all"}</button>` : "")
       + `</section>`;
   }
 
@@ -7258,6 +7261,7 @@
     on("actionsShow", () => setHidden("0"));
     on("actionsExpandToggle", () => { actionsExpanded = !actionsExpanded; renderBuzz(); });
     on("shareSources", shareSourceList);
+    on("bskyAll", () => { blueskyShowAll = !blueskyShowAll; renderBuzz(); });
     main.querySelectorAll(".share-pack").forEach(el => el.addEventListener("click", () => sharePack(el)));
     on("showsAdd", () => { if (requireSignIn("Sign in to add a podcast.", () => openAddPodcastSheet())) openAddPodcastSheet(); });
     on("channelsAdd", () => startAddChannel());
