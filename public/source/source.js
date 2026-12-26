@@ -7108,19 +7108,47 @@
     return `<div class="rack"><div class="rack-text"><div class="rack-name">${title}</div><div class="rack-detail">${detail}</div></div>${buttons}</div>`;
   }
 
-  function racksHtml(topNames, packs, custom) {
+  // The shows and channels in Play, one row each, with the same three-dot sheet.
+  const openRacks = new Set();
+  function followedFrom(items, custom, isMine) {
+    const by = new Map();
+    items.forEach(d => { const c = videoChannelOf(d); if (c && !by.has(c)) by.set(c, d); });
+    custom.filter(isMine).forEach(c => {
+      const d = by.get(c.name) || { outlet: c.name };
+      by.set(c.name, Object.assign({}, d, { reader_added: true, custom_source_id: c.id, feed_url: c.feed_url }));
+    });
+    return [...by].map(([name, d]) => ({ name, d })).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  function followMode(kind, name) {
+    const was = videosPill;
+    videosPill = kind;
+    const mode = videoModeFor(name);
+    videosPill = was;
+    return mode;
+  }
+
+  function followRackHtml(kind, title, rows, word) {
+    const open = openRacks.has(kind);
+    const labels = { top: "Top " + word, fold: "Showing fewer", hidden: "Hidden" };
+    let html = `<div class="rack"><button type="button" class="rack-text rack-open" data-kind="${kind}" aria-expanded="${open}"><span class="rack-name">${title} ${open ? "\u25be" : "\u25b8"}</span><span class="rack-detail">${rows.length ? `${rows.length} ${word}${rows.length === 1 ? "" : "s"}` : "Nothing here yet."}</span></button>`
+      + `<button type="button" class="share-link" id="${kind === "podcasts" ? "showsEdit" : "channelsEdit"}">Edit</button>`
+      + (rows.length ? `<button type="button" class="btn share-${kind}">Share</button>` : "") + `</div>`;
+    if (open) html += rows.map((r, i) => {
+      const mode = followMode(kind, r.name);
+      return `<div class="follow-row"><div class="rack-text"><div>${escapeHtml(r.name)}</div>${mode === "on" ? "" : `<div class="rack-detail">${labels[mode] || ""}</div>`}</div><button type="button" class="follow-dots" data-kind="${kind}" data-i="${i}" aria-label="Options for ${escapeHtml(r.name)}">${DOTS_SVG}</button></div>`;
+    }).join("");
+    return html;
+  }
+
+  function racksHtml(topNames, packs, follows) {
     const n = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
     let html = `<h2 class="share-h">Your racks</h2>`;
     html += rackHtml("News sources", topNames.length ? escapeHtml(topNames.join(", ")) : "Pick your top sources to share them.",
       `<button type="button" class="share-link top-pub-edit">Edit</button>${topNames.length ? `<button type="button" class="btn" id="shareSources">Share</button>` : ""}`);
-    const shows = custom.filter(c => c.is_podcast);
-    const channels = custom.filter(c => c.is_video);
     const share = (cls, extra) => `<button type="button" class="btn ${cls}"${extra || ""}>Share</button>`;
-    const listRack = (title, items, word, cls, empty) => rackHtml(title,
-      items.length ? escapeHtml(items.map(c => c.name).join(", ")) : empty,
-      `<button type="button" class="share-link" id="${cls}Edit">Edit</button>${items.length ? share("share-" + cls) : ""}`);
-    html += listRack("Podcasts", shows, "show", "shows", "Add a show.");
-    html += listRack("Channels", channels, "channel", "channels", "Add a channel.");
+    html += followRackHtml("podcasts", "Podcasts", follows.podcasts, "show");
+    html += followRackHtml("youtube", "Channels", follows.youtube, "channel");
     if (!packs.length) html += rackHtml("Packs", "Follow or make a Pack and it shows here.", `<button type="button" class="share-link" id="packsEdit">Edit</button>`);
     else {
       html += `<div class="share-head"><h3 class="share-sub">Packs</h3><button type="button" class="share-link" id="packsEdit">Edit</button></div>`;
@@ -7166,14 +7194,18 @@
 
   async function renderBuzz() {
     const main = document.getElementById("main");
-    main.innerHTML = stateBlock({ spin: true });
-    const [actionsResult, postsResult, packsResult, customResult, barResult] = await Promise.allSettled([
+    const keepY = main.querySelector(".share-tab") ? (window.scrollY || 0) : null;
+    if (keepY === null) main.innerHTML = stateBlock({ spin: true });
+    const [actionsResult, postsResult, packsResult, customResult, barResult, showsResult, channelsResult] = await Promise.allSettled([
       api("/api/actions-feed"),
       fetchBlueskyPopularCached(),
       loadMyMixes(true),
       currentUser ? api("/api/my/custom-sources") : Promise.resolve([]),
       loadSprayBar(true),
+      fetchItemsForSprayKey("__podcasts"),
+      fetchItemsForSprayKey("__youtube"),
     ]);
+    if (activeTab !== "buzz") return;
     const list = r => r.status === "fulfilled" && Array.isArray(r.value) ? r.value : [];
     const actions = list(actionsResult), posts = list(postsResult), custom = list(customResult);
     // Packs you made, then Packs you follow (followed ones are already public).
@@ -7188,12 +7220,31 @@
         : `<div class="share-head"><h2 class="share-h">What you can do</h2><button type="button" class="share-link" id="actionsHide">Hide</button></div>${renderActionsSection(actions)}`;
     }
     html += youDidReadRowHtml();
-    html += racksHtml(topPublicationNames(), packs, custom);
+    const follows = {
+      podcasts: followedFrom(list(showsResult), custom, c => c.is_podcast),
+      youtube: followedFrom(list(channelsResult), custom, c => c.is_video),
+    };
+    html += racksHtml(topPublicationNames(), packs, follows);
     if (posts.length > 0) {
       const scrollMode = getReadDisplay() === "scroll";
       html += `<h2 class="share-h">Trending on Bluesky</h2><p class="section-sub">Individual posts, not grouped by story</p>` + posts.slice(0, 40).map(p => renderBluePost(p, scrollMode ? "card-scroll-post" : "")).join("");
     }
     main.innerHTML = html + `</div>`;
+    if (keepY !== null) window.scrollTo(0, keepY);
+
+    main.querySelectorAll(".rack-open").forEach(el => el.addEventListener("click", () => {
+      const k = el.dataset.kind;
+      if (openRacks.has(k)) openRacks.delete(k); else openRacks.add(k);
+      renderBuzz();
+    }));
+    main.querySelectorAll(".follow-dots").forEach(el => el.addEventListener("click", () => {
+      const kind = el.dataset.kind, row = follows[kind][+el.dataset.i], d = row.d;
+      videosPill = kind; // the sheet saves to whichever list is selected
+      openVideoTuneSheet(Object.assign({}, sprayableSource(d) || {}, {
+        outlet: row.name, video: true, podcast: kind === "podcasts", support_url: d.tip_url || d.subscribe_url || "",
+        reader_added: !!d.reader_added, custom_source_id: d.custom_source_id,
+      }));
+    }));
 
     const on = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener("click", () => fn(el)); };
     const setHidden = v => { try { localStorage.setItem(HIDE_ACTIONS_KEY, v); } catch (_) {} renderBuzz(); };
@@ -7205,12 +7256,13 @@
     on("showsEdit", () => { if (requireSignIn("Sign in to add a podcast.", () => openAddPodcastSheet())) openAddPodcastSheet(); });
     on("channelsEdit", () => startAddChannel());
     on("packsEdit", () => { switchTab("sources"); });
-    main.querySelectorAll(".share-shows").forEach(el => el.addEventListener("click", () =>
-      sharePlainList("Podcasts I listen to", custom.filter(c => c.is_podcast).map(c => c.name))));
-    main.querySelectorAll(".share-channels").forEach(el => el.addEventListener("click", () =>
-      sharePlainList("Channels I watch", custom.filter(c => c.is_video).map(c => {
-        const id = String(c.feed_url || "").match(/channel_id=(UC[\w-]{22})/);
-        return id ? `${c.name} https://www.youtube.com/channel/${id[1]}` : c.name;
+    const shared = kind => follows[kind].filter(r => followMode(kind, r.name) !== "hidden");
+    main.querySelectorAll(".share-podcasts").forEach(el => el.addEventListener("click", () =>
+      sharePlainList("Podcasts I listen to", shared("podcasts").map(r => r.name))));
+    main.querySelectorAll(".share-youtube").forEach(el => el.addEventListener("click", () =>
+      sharePlainList("Channels I watch", shared("youtube").map(r => {
+        const id = String(r.d.feed_url || "").match(/channel_id=(UC[\w-]{22})/);
+        return id ? `${r.name} https://www.youtube.com/channel/${id[1]}` : r.name;
       }))));
   }
 
