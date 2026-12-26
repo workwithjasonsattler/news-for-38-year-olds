@@ -7192,13 +7192,22 @@
     btn.disabled = false;
   }
 
+  // Best of Bluesky in the Top Stories look. Newest first: posts are never ranked.
+  function blueskyTopHtml(posts) {
+    const five = posts.filter(d => d.link).sort((a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0)).slice(0, 5);
+    if (!five.length) return "";
+    return `<section class="bsk-top"><div class="rel-group plain top-head ts-head"><div class="ts-band"><span class="ts-band-title">BEST OF BLUESKY</span></div><div class="ts-rule">The five newest posts \u00b7 never ranked</div></div>`
+      + five.map((d, i) => `<a class="bsk-row" href="${escapeHtml(d.link)}" target="_blank" rel="noopener"><span class="bsk-num" aria-hidden="true">${i + 1}</span><span class="bsk-body"><span class="bsk-meta"><span>${escapeHtml(d.outlet || "")}</span><span>${d.date ? relTime(d.date) : ""}</span></span><span class="bsk-title">${escapeHtml(d.title)}</span></span></a>`).join("")
+      + `</section>`;
+  }
+
   async function renderBuzz() {
     const main = document.getElementById("main");
     const keepY = main.querySelector(".share-tab") ? (window.scrollY || 0) : null;
     if (keepY === null) main.innerHTML = stateBlock({ spin: true });
     const [actionsResult, postsResult, packsResult, customResult, barResult, showsResult, channelsResult] = await Promise.allSettled([
       api("/api/actions-feed"),
-      fetchBlueskyPopularCached(),
+      fetchItemsForSprayKey("__bluesky"),
       loadMyMixes(true),
       currentUser ? api("/api/my/custom-sources") : Promise.resolve([]),
       loadSprayBar(true),
@@ -7225,10 +7234,7 @@
       youtube: followedFrom(list(channelsResult), custom, c => c.is_video),
     };
     html += racksHtml(topPublicationNames(), packs, follows);
-    if (posts.length > 0) {
-      const scrollMode = getReadDisplay() === "scroll";
-      html += `<h2 class="share-h">Trending on Bluesky</h2><p class="section-sub">Individual posts, not grouped by story</p>` + posts.slice(0, 40).map(p => renderBluePost(p, scrollMode ? "card-scroll-post" : "")).join("");
-    }
+    html += blueskyTopHtml(posts);
     main.innerHTML = html + `</div>`;
     if (keepY !== null) window.scrollTo(0, keepY);
 
