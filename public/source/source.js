@@ -7813,12 +7813,13 @@
     const shown = youAllSaves ? saves : saves.slice(0, 2);
     main.innerHTML = `<div class="source-single-col-screen you-rules">
       <h1>Your rules.</h1>
+      <div class="yr-hint">Tap anything underlined to change it.</div>
       <p>You read ${w("youSourcesRow", reading)}. You can ${w("yAdd", "add any site")}, even one we don\u2019t have yet.</p>
       <p>${topN > 0 ? `${w("yTop", "Top Stories is on")}, ranked by how many of your sources cover each, showing ${w("yTopLook", `${topSize()} at a time, ${topStyle() === "picture" && imgs ? "with pictures" : "without pictures"}`)}. Below it, ` : `${w("yTop", "Top Stories is off")}. Stories show `}${w("yOrder", oldestChosen() ? "oldest comes first" : relevanceOn ? "what your sources agree on comes first" : "newest comes first")}.${quiet.length ? ` You\u2019ve ${quiet.join(" and ")}.` : ""} Stories are in ${w("yView", `${view.charAt(0).toUpperCase() + view.slice(1)} view, images ${imgs ? "on" : "off"}`)}.</p>
       <p>${currentUser ? `Your saves are ${w("ySaves", vis.is_public ? "public" : "private")}${vis.is_public ? " to anyone with the link" : ""}. ` : ""}You back ${backs ? w("yBack", n(backs, "publication")) : `nobody yet. ${w("yBack", "Add who you back")}`}. ${backs ? `That list is ${w("yBackVis", sup.isPublic ? "public" : "private")}. ` : ""}Your racks are in ${w("yShare", "Share")}.</p>
       ${ios ? `<button type="button" class="yr-widget" id="yWidget"><strong>Add the widget to your iPhone</strong><span>The day\u2019s top stories, one per source</span></button>` : ""}
       ${currentUser && saves.length ? `<h2>Saved</h2>${shown.map(x => `<div class="yr-save" data-save-id="${x.id}"><a href="${escapeHtml(x.link)}" target="_blank" rel="noopener">${escapeHtml(x.title)}<span>${escapeHtml(x.outlet || "")}</span></a><button type="button" data-rm="${x.id}" aria-label="Remove">\u00d7</button></div>`).join("")}
-        ${saves.length > 2 ? w("yAll", youAllSaves ? "Show fewer" : `See all ${saves.length}`) : ""} ${vis.is_public && vis.share_slug ? w("yCopy", "Copy saves link") : ""}` : ""}
+        <div class="yr-ends">${saves.length > 2 ? w("yAll", youAllSaves ? "Show fewer" : `See all ${saves.length}`) : ""} ${vis.is_public && vis.share_slug ? w("yCopy", "Copy saves link") : ""}</div>` : ""}
       <h2>Take it with you</h2>
       ${currentUser ? `<button type="button" class="yr" id="youExportOpml">Export your sources (OPML format)</button><br>` : ""}
       ${vis.is_public && vis.share_slug ? `<a class="yr" href="${location.origin}/api/saves/${escapeHtml(vis.share_slug)}/rss" target="_blank" rel="noopener">Follow your saves in another reader</a><br>` : ""}
@@ -7826,7 +7827,7 @@
       ${currentUser ? `<p class="yr-small">${escapeHtml(currentUser.email)} \u00b7 Verified</p>${w("youSignOut", "Sign out")}<br>` : `<div class="card" id="youSignInCard"></div>`}
       <a class="yr" href="/source/support.html" target="_blank" rel="noopener">Contact and support</a><br>
       <a class="yr" href="/source/privacy.html" target="_blank" rel="noopener">Privacy</a>
-      ${currentUser ? `<br><button type="button" class="yr" id="youDeleteAccount">Delete my account</button>` : ""}
+      ${currentUser ? `<br><button type="button" class="yr" id="youDeleteAccount">Delete my account</button><div class="yr-hint">Erases your account, saves, Packs, added sites, notes, muted words, shared links and settings. This can\u2019t be undone.</div>` : ""}
     </div>`;
     const on = (sel, fn) => { const el = main.querySelector(sel); if (el) el.addEventListener("click", fn); };
     wireYouSourcesRow(main);
@@ -7843,7 +7844,7 @@
     on("#yBack", backSheet);
     on("#yBackVis", backSheet);
     on("#yShare", () => switchTab("buzz"));
-    on("#yWidget", () => youSheet("Add the widget", `<ol><li>Touch and hold the Home Screen.</li><li>Tap Edit, then Add Widget.</li><li>Search SOURCE!.</li><li>Swipe to the large size and tap Add Widget.</li></ol>`));
+    on("#yWidget", () => youSheet("Add the widget", `<ol><li>Touch and hold the Home Screen.</li><li>Tap Edit, then Add Widget.</li><li>Search for SOURCE!</li><li>Swipe to the large size and tap Add Widget.</li></ol>`));
     on("#ySaves", () => {
       const el = youSheet("Your saves", `<p>Public means anyone with the link can see them.</p><button type="button" class="btn" id="ySavesFlip">${vis.is_public ? "Make private" : "Make public"}</button>`);
       el.querySelector("#ySavesFlip").addEventListener("click", async () => {
@@ -7894,7 +7895,7 @@
     });
     on("#youDeleteAccount", async () => {
       const ok = confirm(
-        "Delete your account? This permanently erases your saves, your Packs, your added sites, and every preference — there's no undoing this. Choose OK to confirm."
+        "Delete your account? This permanently erases your account, saves, Packs, added sites, notes, muted words, shared links and settings. This can't be undone."
       );
       if (!ok) return;
       try {

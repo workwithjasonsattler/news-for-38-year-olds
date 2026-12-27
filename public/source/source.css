@@ -3849,3 +3849,7 @@ html, body { overflow-x: clip; max-width: 100%; }
 .yr-save a span { display:block; font-weight:400; font-size:14px; }
 .yr-save button { width:44px; height:44px; background:none; border:0; font-size:22px; color:var(--ink); }
 body.imgs-off .card-scroll-media, body.imgs-off .card-thumb, body.imgs-off .feed-item-thumb { display:none !important; }
+.yr-hint { font-size:14px; color:var(--ink-muted); }
+.yr-ends { display:flex; justify-content:space-between; gap:12px; }
+.yr-ends > :last-child:not(:first-child), .yr-ends > #yCopy { margin-left:auto; }
+.yr#youDeleteAccount { color:var(--alert); }
