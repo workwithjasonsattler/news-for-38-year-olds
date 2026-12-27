@@ -388,7 +388,7 @@
     try { off = localStorage.getItem(IMAGES_OFF_KEY) === "1"; } catch (_) {}
     document.body.classList.toggle("imgs-off", off);
   }
-  function openDisplaySheet() {
+  function openDisplaySheet(part) {
     applyDisplayPrefs();
     const mode = getReadDisplay();
     const imgsOff = document.body.classList.contains("imgs-off");
@@ -398,25 +398,31 @@
     const relOk = relevanceAvailable();
     const el = openOpmlSheet(`
       <div class="spray-picker-head"><span><strong>Display</strong></span><button class="spray-picker-close" id="tuneClose" aria-label="Close">\u00d7</button></div>
-      <div class="disp-row"><div class="disp-label">Row view<span>For the feed below Top Stories</span></div>${seg(styles, mode, "ls")}</div>
-      <div class="disp-row disp-inline"><div class="disp-label">Top Stories<span>The 3 topics most of your sources cover</span></div><button type="button" class="disp-switch${topN > 0 ? " on" : ""}" id="dispTop" role="switch" aria-checked="${topN > 0}">${topN > 0 ? "On" : "Off"}</button></div>
+      <div class="disp-row"><div class="disp-label">Row view<span>For stories below Top Stories</span></div>${seg(styles, mode, "ls")}</div>
+      <div class="disp-row disp-inline"><div class="disp-label">Top Stories<span>The ${topSize()} topics most of your sources cover</span></div><button type="button" class="disp-switch${topN > 0 ? " on" : ""}" id="dispTop" role="switch" aria-checked="${topN > 0}">${topN > 0 ? "On" : "Off"}</button></div>
       <div class="disp-row"><div class="disp-label">Top Stories look<span>Pictures use the post\u2019s own image, then the outlet\u2019s logo</span></div>${seg([["picture", "With pictures"], ["compact", "Compact"]], topStyle(), "tss")}</div>
       <div class="disp-row"><div class="disp-label">Stories shown<span>At a time, then Next</span></div>${seg([["3", "3"], ["5", "5"]], String(topSize()), "tsn")}</div>
       <div class="disp-row disp-inline"><div class="disp-label">Images<span>Show pictures on stories</span></div><button type="button" class="disp-switch${imgsOff ? "" : " on"}" id="dispImgs" role="switch" aria-checked="${!imgsOff}">${imgsOff ? "Off" : "On"}</button></div>
-      <div class="disp-row"><div class="disp-label">Sort<span>${relevanceActive() ? "Stories your sources agree on come first, then newest first." : "Newest first. Nothing reorders your news except you."}</span></div>${relOk ? seg([["time", "Time"], ["rel", "Relevance"]], relevanceActive() ? "rel" : "time", "sort") : ""}</div>
+      <div class="disp-row"><div class="disp-label">Order below Top Stories<span>${oldestChosen() ? "Oldest first." : relevanceOn ? "Stories your sources agree on come first, then newest first." : "Newest first."}</span></div>${seg([["time", "Newest first"], ["old", "Oldest first"], ["rel", "Relevance"]], oldestChosen() ? "old" : relevanceOn ? "rel" : "time", "sort")}</div>
       <button type="button" class="disp-link" id="dispMutes">Muted words and hidden sources</button>
-      <button type="button" class="disp-link" id="dispImport">Import your feeds</button>`);
-    const again = () => openDisplaySheet();
+      <button type="button" class="disp-link" id="dispImport">Bring your sources from another reader</button>`);
+    const again = () => { openDisplaySheet(part); if (activeTab === "you") renderYou(); };
+    // From a sentence on You, show only that part of the same sheet.
+    if (part) {
+      const keep = part === "top" ? ["Top Stories", "Top Stories look", "Stories shown", "Order below Top Stories"] : ["Row view", "Images"];
+      el.querySelectorAll(".disp-row").forEach(r => { const l = r.querySelector(".disp-label"); if (!keep.includes(l.firstChild.textContent)) r.remove(); });
+      el.querySelectorAll(".disp-link").forEach(b => b.remove());
+    }
     el.querySelector("#tuneClose").addEventListener("click", closeTuneSheet);
     el.addEventListener("click", (ev) => { if (ev.target === el) closeTuneSheet(); });
-    el.querySelectorAll("[data-ls]").forEach(b => b.addEventListener("click", () => { closeTuneSheet(); setReadDisplay(b.dataset.ls); }));
-    el.querySelectorAll("[data-sort]").forEach(b => b.addEventListener("click", () => { setRelevance(b.dataset.sort === "rel"); again(); }));
+    el.querySelectorAll("[data-ls]").forEach(b => b.addEventListener("click", () => { closeTuneSheet(); setReadDisplay(b.dataset.ls); if (activeTab === "you") renderYou(); }));
+    el.querySelectorAll("[data-sort]").forEach(b => b.addEventListener("click", () => { setOldestFirst(b.dataset.sort === "old"); setRelevance(b.dataset.sort === "rel"); again(); }));
     el.querySelectorAll("[data-tss]").forEach(b => b.addEventListener("click", () => { try { localStorage.setItem(TS_STYLE_KEY, b.dataset.tss); } catch (_) {} topPage = 0; renderReadBody(lastAllShown, lastTrending); again(); }));
     el.querySelectorAll("[data-tsn]").forEach(b => b.addEventListener("click", () => { try { localStorage.setItem(TS_SIZE_KEY, b.dataset.tsn); } catch (_) {} topPage = 0; renderReadBody(lastAllShown, lastTrending); again(); }));
-    el.querySelector("#dispTop").addEventListener("click", () => { setTopN(topN > 0 ? 0 : 3); again(); });
-    el.querySelector("#dispImgs").addEventListener("click", () => { try { localStorage.setItem(IMAGES_OFF_KEY, imgsOff ? "0" : "1"); } catch (_) {} applyDisplayPrefs(); again(); });
-    el.querySelector("#dispMutes").addEventListener("click", () => { closeTuneSheet(); openYourFeedScreen(); });
-    el.querySelector("#dispImport").addEventListener("click", () => { closeTuneSheet(); openImportSheet(); });
+    el.querySelector("#dispTop")?.addEventListener("click", () => { setTopN(topN > 0 ? 0 : 3); again(); });
+    el.querySelector("#dispImgs")?.addEventListener("click", () => { try { localStorage.setItem(IMAGES_OFF_KEY, imgsOff ? "0" : "1"); } catch (_) {} applyDisplayPrefs(); again(); });
+    el.querySelector("#dispMutes")?.addEventListener("click", () => { closeTuneSheet(); openYourFeedScreen(); });
+    el.querySelector("#dispImport")?.addEventListener("click", () => { closeTuneSheet(); openImportSheet(); });
   }
   applyDisplayPrefs();
 
@@ -2217,51 +2223,24 @@
     const v = Object.values(readHeldFeedEdits());
     return { hidden: v.filter(m => m === "hidden").length, fold: v.filter(m => m === "fold").length, top: v.filter(m => m === "top").length, muted, defs };
   }
-  // Oldest first, per RSS Pack. The reader's own switch, saved on this device. It only
-  // applies while that one Pack is open on its own: merged views and All stay newest
-  // first, and the caption says so plainly. (Serial blogs read best oldest first.)
-  const OLDEST_FIRST_KEY = "source_oldest_first";
-  function readOldestFirstKeys() {
-    try { const v = JSON.parse(localStorage.getItem(OLDEST_FIRST_KEY) || "[]"); return Array.isArray(v) ? v.filter(k => typeof k === "string") : []; } catch (e) { return []; }
-  }
-  function writeOldestFirstKeys(list) { try { localStorage.setItem(OLDEST_FIRST_KEY, JSON.stringify(list.slice(0, 100))); } catch (e) { /* ignore */ } }
-  function oldestFirstEligibleKey() {
-    if (activeTab !== "read" || activeSprayKeys.size !== 1) return null;
-    const k = Array.from(activeSprayKeys)[0];
-    if (!k || k === "all" || k.startsWith("__")) return null;
-    return mixMetaCache.has(k) ? k : null;
-  }
-  function oldestFirstActive() {
-    const k = oldestFirstEligibleKey();
-    return !!k && readOldestFirstKeys().includes(k);
-  }
+  // Oldest first: one setting, saved on this device. It orders everything below
+  // Top Stories; Top Stories itself keeps its own printed rule.
+  const OLDEST_KEY = "source_oldest_all";
+  function oldestChosen() { try { return localStorage.getItem(OLDEST_KEY) === "1"; } catch (e) { return false; } }
+  function oldestFirstActive() { return activeTab === "read" && oldestChosen(); }
   function setOldestFirst(on) {
-    const k = oldestFirstEligibleKey();
-    if (!k) return;
-    const list = readOldestFirstKeys().filter(x => x !== k);
-    if (on) list.push(k);
-    writeOldestFirstKeys(list);
-    const meta = mixMetaCache.get(k);
-    toast(on ? `${(meta && meta.name) || "This Pack"} now reads oldest first.` : "Back to newest first.");
+    try { localStorage.setItem(OLDEST_KEY, on ? "1" : "0"); } catch (e) { /* ignore */ }
     refreshFeedCaption();
-    if (activeTab !== "read" || !Array.isArray(lastShown) || !lastShown.length) return;
-    // lastShown is already ordered; flip it to the new direction by date.
-    const dir = on ? 1 : -1;
-    lastShown = lastShown.slice().sort((a, b) => dir * (new Date(a.date || 0) - new Date(b.date || 0)));
-    getTrendingLinks().then(t => { if (activeTab === "read") renderReadBody(lastShown, t); });
+    if (activeTab === "read") renderRead();
   }
 
   function refreshFeedCaption() {
     refreshFeedCaptionBase();
     const elOF = document.getElementById("readPromiseCaption");
-    const okey = oldestFirstEligibleKey();
-    if (elOF && okey) {
-      if (oldestFirstActive()) {
-        const meta = mixMetaCache.get(okey);
-        elOF.innerHTML = `Sorted oldest first. You chose this for ${escapeHtml((meta && meta.name) || "this Pack")}. <button type="button" class="caption-link" id="oldestToggle">Switch back</button>`;
-        return;
-      }
-      elOF.innerHTML += ` <button type="button" class="caption-link" id="oldestToggle">Read oldest first</button>`;
+    if (elOF && oldestFirstActive()) {
+      elOF.innerHTML = `Oldest first below Top Stories. Your choice. <button type="button" class="caption-link" id="oldestToggle">Switch back</button>`;
+      elOF.hidden = false;
+      return;
     }
     const el = document.getElementById("readPromiseCaption");
     if (el && top5Active()) {
@@ -3265,7 +3244,7 @@
   function readEntries(shown, foldOn) {
     if (coverageView) return coverageEntries(shown);
     if (storyFilter) return shown.map(d => ({ d, role: "normal" }));
-    if (!top5Active() || oldestFirstActive()) return readEntriesBase(shown, foldOn);
+    if (!top5Active()) return readEntriesBase(shown, foldOn);
     const t5 = top5Entries(shown);
     const base = readEntriesBase(shown.filter(d => !t5.reps.has(d)), foldOn);
     const sep = base.length && base[0].role === "group" ? [] : [{ role: "group", divider: true }];
@@ -3273,7 +3252,7 @@
   }
   function readEntriesBase(shown, foldOn) {
     // Oldest first is plain on purpose: no top section, folds or relevance groups.
-    if (oldestFirstActive()) return shown.map(d => ({ d, role: "normal" }));
+    if (oldestFirstActive()) return shown.slice().reverse().map(d => ({ d, role: "normal" }));
     if (foldOn === undefined) foldOn = true;
     const { top, rest } = topSplit(shown);
     const base = (list) => relevanceActive() ? relevanceEntries(list) : foldEntriesFor(list, foldOn);
@@ -3317,7 +3296,7 @@
       const end = !f.hasNext && f.page > 0 ? `<div class="ts-foot-end">That\u2019s every story covered by more than one of your sources.</div>` : "";
       return `<div class="rel-group plain ts-foot"><div class="ts-foot-row">${back}<span class="ts-foot-count">${f.from} to ${f.to} of ${f.total} stories</span>${next}</div>${end}</div>`;
     }
-    if (e.divider) return `<div class="ts-divider">EVERYTHING ELSE \u00b7 NEWEST FIRST</div>`;
+    if (e.divider) return `<div class="ts-divider">EVERYTHING ELSE \u00b7 ${oldestChosen() ? "OLDEST" : "NEWEST"} FIRST</div>`;
     if (e.stepper) return topHeadHtml(e);
     if (e.moreTopics) return `<div class="rel-group plain top-more">${e.canMore ? `<button type="button" class="caption-link top-more-btn" data-topdelta="3">Show more topics</button>` : ""}${topN > 3 ? `${e.canMore ? " \u00b7 " : ""}<button type="button" class="caption-link top-more-btn" data-topdelta="-3">Show fewer</button>` : ""}</div>`;
     if (e.plain) return `<div class="rel-group plain"><div class="rel-group-label">${escapeHtml(e.label)}</div></div>`;
@@ -3452,7 +3431,7 @@
         .sort((a, b) => new Date(b.date) - new Date(a.date))
         .slice(0, cap);
       // Oldest first applies to the recent window the Pack gives us, read from its start.
-      if (oldestFirstActive()) shown.reverse();
+      if (oldestFirstActive() && !listLayerAvailable()) shown.reverse(); // desktop two-pane
 
       updateLiveStrip(shown);
 
@@ -7798,78 +7777,97 @@
     draw();
   }
 
+  // You: the reader's settings as plain sentences. Each underlined word opens
+  // the control that already exists for it.
+  let youAllSaves = false;
+  function youSheet(title, body) {
+    const el = openOpmlSheet(`<div class="spray-picker-head"><span><strong>${title}</strong></span><button class="spray-picker-close" aria-label="Close">\u00d7</button></div>${body}`);
+    const done = () => { closeTuneSheet(); if (activeTab === "you") renderYou(); };
+    el.querySelector(".spray-picker-close").addEventListener("click", done);
+    el.addEventListener("click", (e) => { if (e.target === el) done(); });
+    return el;
+  }
   async function renderYou() {
     const main = document.getElementById("main");
     await refreshSession();
-    if (!currentUser) {
-      main.innerHTML = `
-        <div class="source-single-col-screen">
-        ${youSourcesRowHtml()}
-        <div id="youSupportCard" style="margin-bottom:20px;"></div>
-        <div class="section-label" style="margin-top:2px;">WHY SIGN IN</div>
-        <div class="section-sub" style="font-size:13.5px; line-height:1.5; margin:0 2px 20px;">
-          An account is free and just keeps your stuff with you: saved articles, the RSS Packs
-          and custom sources you build, and your reading setup — all synced across your devices,
-          nothing lost if you switch phones or clear your browser.
-        </div>
-        <div class="card" id="youSignInCard"></div>
-        ${youFooterHtml()}
-        </div>`;
-      wireYouSourcesRow(main);
-      mountSupportCard(document.getElementById("youSupportCard"));
-      mountSignInForm(document.getElementById("youSignInCard"), {
-        title: "Sign in to save your Packs across devices.",
-        onSignedIn: async () => {
-          renderActiveTab();
-          renderDesktopSidePanel();
-          toast(currentUser ? `Signed in as ${currentUser.email}` : "Signed in.");
-        },
-      });
-      return;
+    let saves = [], vis = { is_public: false, share_slug: null }, sup = null;
+    if (currentUser) {
+      try { [saves, vis] = await Promise.all([api("/api/my/saves"), api("/api/my/saves/visibility")]); } catch (e) { /* fail soft */ }
+      try { await loadMyFeed(); } catch (e) { /* counts read as zero */ }
     }
-    let saves = [];
-    let visibility = { is_public: false, share_slug: null };
-    try {
-      [saves, visibility] = await Promise.all([
-        api("/api/my/saves"),
-        api("/api/my/saves/visibility"),
-      ]);
-    } catch (e) {
-      // fail soft — signed-in status and sign-out still work even if
-      // saves can't be loaded right now
-    }
-
-    main.innerHTML = `
-      <div class="source-single-col-screen">
-      ${youSourcesRowHtml()}
-      <div id="youSupportCard" style="margin-bottom:18px;"></div>
-      <div class="card">
-        <div class="card-meta"><span>SIGNED IN</span><span class="stamp">VERIFIED</span></div>
-        <div class="you-account-email">${escapeHtml(currentUser.email)}</div>
-      </div>
-      <button class="btn" id="youSignOut" style="margin-top:10px;">SIGN OUT</button>
-      <div class="section-label" style="margin-top:22px;">MY SAVES</div>
-      <div class="section-sub">${saves.length} saved item${saves.length === 1 ? "" : "s"} — a personal reading list, not an RSS Pack.</div>
-      ${renderMySavesSection(saves, visibility)}
-      <div class="section-label" style="margin-top:22px;">TAKE YOUR FEEDS WITH YOU</div>
-      <div class="section-sub">Download your RSS Packs and custom sources as an OPML file — any other RSS reader can import it. Leave anytime.</div>
-      <button class="btn" id="youExportOpml" style="margin-top:8px;">Export my feeds (OPML)</button>
-      <div class="section-label" style="margin-top:22px; color: var(--alert);">DELETE MY ACCOUNT</div>
-      <div class="section-sub">Permanently erases your saves, RSS Packs, custom sources, and preferences. This can't be undone.</div>
-      <button class="btn" id="youDeleteAccount" style="margin-top:8px; border-color: var(--alert); color: var(--alert);">Delete my account</button>
-      ${youFooterHtml()}
-      </div>
-    `;
+    try { sup = await loadSupportState(); } catch (e) { /* leave the sentence generic */ }
+    let pills = [];
+    try { pills = await getSprayBarPills(); } catch (e) { /* ignore */ }
+    if (activeTab !== "you") return;
+    const w = (id, text) => `<button type="button" class="yr" id="${id}">${escapeHtml(text)}</button>`;
+    const n = (c, one) => `${c} ${one}${c === 1 ? "" : "s"}`;
+    const c = feedEditCounts();
+    const muted = c.muted + c.defs.length;
+    const quiet = [muted ? `muted ${w("yMutes", n(muted, "word"))}` : "", c.hidden ? `hidden ${w("yHidden", n(c.hidden, "source"))}` : ""].filter(Boolean);
+    const names = pills.slice(0, 2).map(p => p.label);
+    const reading = pills.length > 2 ? `${names.join(", ")} and ${pills.length - 2} more` : names.join(" and ") || "All";
+    const imgs = !document.body.classList.contains("imgs-off");
+    const view = getReadDisplay();
+    const backs = sup ? sup.outlets.length + (sup.listed || []).length : 0;
+    const ios = (window.Capacitor && window.Capacitor.getPlatform && window.Capacitor.getPlatform() === "ios") || /iPhone/.test(navigator.userAgent);
+    const shown = youAllSaves ? saves : saves.slice(0, 2);
+    main.innerHTML = `<div class="source-single-col-screen you-rules">
+      <h1>Your rules.</h1>
+      <p>You read ${w("youSourcesRow", reading)}. You can ${w("yAdd", "add any site")}, even one we don\u2019t have yet.</p>
+      <p>${topN > 0 ? `${w("yTop", "Top Stories is on")}, ranked by how many of your sources cover each, showing ${w("yTopLook", `${topSize()} at a time, ${topStyle() === "picture" && imgs ? "with pictures" : "without pictures"}`)}. Below it, ` : `${w("yTop", "Top Stories is off")}. Stories show `}${w("yOrder", oldestChosen() ? "oldest comes first" : relevanceOn ? "what your sources agree on comes first" : "newest comes first")}.${quiet.length ? ` You\u2019ve ${quiet.join(" and ")}.` : ""} Stories are in ${w("yView", `${view.charAt(0).toUpperCase() + view.slice(1)} view, images ${imgs ? "on" : "off"}`)}.</p>
+      <p>${currentUser ? `Your saves are ${w("ySaves", vis.is_public ? "public" : "private")}${vis.is_public ? " to anyone with the link" : ""}. ` : ""}You back ${backs ? w("yBack", n(backs, "publication")) : `nobody yet. ${w("yBack", "Add who you back")}`}. ${backs ? `That list is ${w("yBackVis", sup.isPublic ? "public" : "private")}. ` : ""}Your racks are in ${w("yShare", "Share")}.</p>
+      ${ios ? `<button type="button" class="yr-widget" id="yWidget"><strong>Add the widget to your iPhone</strong><span>The day\u2019s top stories, one per source</span></button>` : ""}
+      ${currentUser && saves.length ? `<h2>Saved</h2>${shown.map(x => `<div class="yr-save" data-save-id="${x.id}"><a href="${escapeHtml(x.link)}" target="_blank" rel="noopener">${escapeHtml(x.title)}<span>${escapeHtml(x.outlet || "")}</span></a><button type="button" data-rm="${x.id}" aria-label="Remove">\u00d7</button></div>`).join("")}
+        ${saves.length > 2 ? w("yAll", youAllSaves ? "Show fewer" : `See all ${saves.length}`) : ""} ${vis.is_public && vis.share_slug ? w("yCopy", "Copy saves link") : ""}` : ""}
+      <h2>Take it with you</h2>
+      ${currentUser ? `<button type="button" class="yr" id="youExportOpml">Export your sources (OPML format)</button><br>` : ""}
+      ${vis.is_public && vis.share_slug ? `<a class="yr" href="${location.origin}/api/saves/${escapeHtml(vis.share_slug)}/rss" target="_blank" rel="noopener">Follow your saves in another reader</a><br>` : ""}
+      ${w("yImport", "Bring your sources from another reader")}
+      ${currentUser ? `<p class="yr-small">${escapeHtml(currentUser.email)} \u00b7 Verified</p>${w("youSignOut", "Sign out")}<br>` : `<div class="card" id="youSignInCard"></div>`}
+      <a class="yr" href="/source/support.html" target="_blank" rel="noopener">Contact and support</a><br>
+      <a class="yr" href="/source/privacy.html" target="_blank" rel="noopener">Privacy</a>
+      ${currentUser ? `<br><button type="button" class="yr" id="youDeleteAccount">Delete my account</button>` : ""}
+    </div>`;
+    const on = (sel, fn) => { const el = main.querySelector(sel); if (el) el.addEventListener("click", fn); };
     wireYouSourcesRow(main);
-    mountSupportCard(document.getElementById("youSupportCard"));
-    document.getElementById("youSignOut").addEventListener("click", async () => {
-      try { await api("/api/auth/logout", { method: "POST" }); } catch (e) { /* ignore */ }
-      setToken("");
-      currentUser = null;
-      sprayBarData = null;
-      renderYou();
+    on("#yAdd", () => {
+      if (!requireSignIn("Sign in to add a site.", () => main.querySelector("#yAdd") && main.querySelector("#yAdd").click())) return;
+      const el = youSheet("Add any site", `<p>Paste its address, even one we don\u2019t have yet.</p><input class="create-flow-input" id="quickAddFeedInput" aria-label="Site address" style="font-size:16px"><button type="button" class="btn" id="ySiteAdd">Add</button>`);
+      el.querySelector("#ySiteAdd").addEventListener("click", (e) => quickAddFeed(el.querySelector("#quickAddFeedInput"), e.currentTarget));
     });
-    document.getElementById("youExportOpml").addEventListener("click", async () => {
+    ["#yTop", "#yTopLook", "#yOrder"].forEach(id => on(id, () => openDisplaySheet("top")));
+    on("#yView", () => openDisplaySheet("view"));
+    on("#yMutes", () => openYourFeedScreen());
+    on("#yHidden", () => openYourFeedScreen());
+    const backSheet = () => mountSupportCard(youSheet("Who you back", `<div id="ySupport"></div>`).querySelector("#ySupport"));
+    on("#yBack", backSheet);
+    on("#yBackVis", backSheet);
+    on("#yShare", () => switchTab("buzz"));
+    on("#yWidget", () => youSheet("Add the widget", `<ol><li>Touch and hold the Home Screen.</li><li>Tap Edit, then Add Widget.</li><li>Search SOURCE!.</li><li>Swipe to the large size and tap Add Widget.</li></ol>`));
+    on("#ySaves", () => {
+      const el = youSheet("Your saves", `<p>Public means anyone with the link can see them.</p><button type="button" class="btn" id="ySavesFlip">${vis.is_public ? "Make private" : "Make public"}</button>`);
+      el.querySelector("#ySavesFlip").addEventListener("click", async () => {
+        try { await api("/api/my/saves/visibility", { method: "POST", body: JSON.stringify({ is_public: !vis.is_public }) }); closeTuneSheet(); renderYou(); }
+        catch (e) { toast(e.message || "Couldn\u2019t update sharing"); }
+      });
+    });
+    on("#yAll", () => { youAllSaves = !youAllSaves; renderYou(); });
+    on("#yCopy", () => {
+      const url = `${location.origin}/source/?saves=${vis.share_slug}`;
+      navigator.clipboard?.writeText(url).then(() => toast("Link copied")).catch(() => toast("Couldn\u2019t copy the link."));
+    });
+    main.querySelectorAll("[data-rm]").forEach(b => b.addEventListener("click", async () => {
+      try { await api(`/api/my/saves/${b.dataset.rm}`, { method: "DELETE" }); renderYou(); }
+      catch (e) { toast(e.message || "Couldn\u2019t remove that"); }
+    }));
+    on("#yImport", () => { if (requireSignIn("Sign in to bring your sources.", () => openImportSheet())) openImportSheet(); });
+    const card = main.querySelector("#youSignInCard");
+    if (card) mountSignInForm(card, { title: "Sign in to keep your saves and Packs across devices.", onSignedIn: () => { renderActiveTab(); renderDesktopSidePanel(); } });
+    on("#youSignOut", async () => {
+      try { await api("/api/auth/logout", { method: "POST" }); } catch (e) { /* ignore */ }
+      setToken(""); currentUser = null; sprayBarData = null; renderYou();
+    });
+    on("#youExportOpml", async () => {
       try {
         const headers = {};
         const t = getToken();
@@ -7877,26 +7875,26 @@
         const res = await fetch("/api/my/export.opml", { headers, credentials: "include" });
         if (!res.ok) throw new Error("Couldn't build your export — try again");
         const blob = await res.blob();
-        const file = new File([blob], "source-feeds.opml", { type: "text/x-opml" });
+        const file = new File([blob], "source-sources.opml", { type: "text/x-opml" });
         // Native/mobile: the share sheet is the reliable way to save a file.
         if (navigator.canShare && navigator.canShare({ files: [file] })) {
-          await navigator.share({ files: [file], title: "SOURCE! feeds" });
+          await navigator.share({ files: [file], title: "SOURCE! sources" });
           return;
         }
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
-        a.href = url; a.download = "source-feeds.opml";
+        a.href = url; a.download = "source-sources.opml";
         document.body.appendChild(a); a.click(); a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 2000);
-        toast("Feeds exported");
+        toast("Sources exported");
       } catch (e) {
         if (e && e.name === "AbortError") return; // reader closed the share sheet
         toast(e.message || "Couldn't export — try again");
       }
     });
-    document.getElementById("youDeleteAccount").addEventListener("click", async () => {
+    on("#youDeleteAccount", async () => {
       const ok = confirm(
-        "Delete your account? This permanently erases your saves, your RSS Packs, your custom sources, and every preference — there's no undoing this. Type OK to confirm."
+        "Delete your account? This permanently erases your saves, your Packs, your added sites, and every preference — there's no undoing this. Choose OK to confirm."
       );
       if (!ok) return;
       try {
@@ -7910,7 +7908,6 @@
         toast(e.message || "Couldn't delete your account — try again");
       }
     });
-    wireMySavesSection();
   }
 
   // ----- "My Saves" (personal reading list, You tab) -----

@@ -3834,3 +3834,18 @@ html, body { overflow-x: clip; max-width: 100%; }
 .bsk-title { font-family: var(--display); font-weight: 700; font-size: 17px; line-height: 1.25; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; overflow-wrap: anywhere; }
 .bsk-row:first-of-type .bsk-title { font-size: 20px; }
 .bsk-top .ts-band-title { text-transform: none; }
+
+/* You: your rules */
+.you-rules { background:#fff; color:var(--ink); }
+.you-rules h1 { font-family:var(--display); font-size:40px; margin:8px 0; }
+.you-rules h2 { font-family:var(--display); font-size:18px; margin:24px 0 4px; }
+.you-rules p { font-size:20px; line-height:44px; border-bottom:1px solid var(--line); padding-bottom:10px; }
+.you-rules p.yr-small { font-size:14px; border:0; margin:16px 0 0; }
+.yr { background:none; border:0; padding:0; font:inherit; font-weight:600; color:var(--ink); text-decoration:underline; text-underline-offset:5px; min-height:44px; min-width:44px; line-height:44px; display:inline-block; cursor:pointer; text-align:left; }
+.yr-widget { display:block; width:100%; text-align:left; background:var(--ink); color:#fff; border:0; border-radius:12px; padding:14px 16px; font:inherit; }
+.yr-widget span { display:block; font-size:14px; }
+.yr-save { display:flex; gap:8px; align-items:center; }
+.yr-save a { flex:1; color:var(--ink); text-decoration:none; font-weight:600; padding:8px 0; }
+.yr-save a span { display:block; font-weight:400; font-size:14px; }
+.yr-save button { width:44px; height:44px; background:none; border:0; font-size:22px; color:var(--ink); }
+body.imgs-off .card-scroll-media, body.imgs-off .card-thumb, body.imgs-off .feed-item-thumb { display:none !important; }
