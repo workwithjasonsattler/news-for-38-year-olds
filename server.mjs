@@ -459,6 +459,8 @@ async function initSchema() {
     `ALTER TABLE dispatches ADD COLUMN tip_url TEXT`,
     `ALTER TABLE dispatches ADD COLUMN subscribe_url TEXT`,
     `ALTER TABLE dispatches ADD COLUMN image_url TEXT`,
+    `ALTER TABLE dispatches ADD COLUMN audio_url TEXT`,
+    `ALTER TABLE dispatches ADD COLUMN duration INTEGER`,
     `ALTER TABLE feeds ADD COLUMN subscribe_url TEXT`,
     `ALTER TABLE feeds ADD COLUMN bluesky_handle TEXT`,
     `ALTER TABLE feeds ADD COLUMN feed_type TEXT NOT NULL DEFAULT 'outlet'`,
@@ -3431,6 +3433,8 @@ function podcastEpisodeItems(feed, name, extra) {
         date: Number.isFinite(t) ? new Date(t).toISOString() : null,
         excerpt: cleanPodcastText(it.summary || "").slice(0, 300),
         image_url: it.image || null,
+        audio_url: it.audioUrl || null,
+        duration: it.duration || null,
         is_podcast: true,
         ...extra,
       };
@@ -8422,6 +8426,23 @@ function extractImageRaw(it, summaryHtml, baseLink) {
   return firstImgIn(fullHtml, baseLink);
 }
 
+// The audio enclosure's address, exactly as the show lists it (players stream it
+// straight from the host, so downloads and ads keep working).
+function audioUrlOf(it) {
+  const all = Array.isArray(it.enclosure) ? it.enclosure : [it.enclosure];
+  const hit = all.find((e) => /^audio\//i.test(String(e?.["@_type"] || "")));
+  const url = String(hit?.["@_url"] || "").trim();
+  return /^https?:\/\//i.test(url) ? url : null;
+}
+
+// itunes:duration is seconds, MM:SS or HH:MM:SS.
+function durationOf(it) {
+  const raw = String(textOf(it["itunes:duration"]) || "").trim();
+  if (!/^\d+(:\d{1,2}){0,2}(\.\d+)?$/.test(raw)) return null;
+  const secs = raw.split(":").reduce((total, part) => total * 60 + Number(part), 0);
+  return secs > 0 && secs < 86400 ? Math.round(secs) : null;
+}
+
 function extractItems(parsed) {
   const rssItems = parsed?.rss?.channel?.item;
   if (rssItems) {
@@ -8435,6 +8456,8 @@ function extractItems(parsed) {
         summary: summaryHtml,
         image: extractImage(it, summaryHtml, textOf(it.link)),
         isAudio: /^audio\//i.test(String((Array.isArray(it.enclosure) ? it.enclosure[0] : it.enclosure)?.["@_type"] || "")),
+        audioUrl: audioUrlOf(it),
+        duration: durationOf(it),
       };
     });
   }
@@ -8586,20 +8609,26 @@ async function importAllFeeds() {
       // written. One indexed read per feed tells us which links are known, so only new
       // items are written. (Reads have a far larger monthly allowance than writes.)
       const links = [...new Set(items.map((it) => it.link).filter(Boolean))];
-      let known = new Set();
+      let known = new Map();
       if (links.length) {
         try {
-          const rows = await dbAll(`SELECT link FROM dispatches WHERE link IN (${links.map(() => "?").join(",")})`, links);
-          known = new Set(rows.map((r) => r.link));
+          const rows = await dbAll(`SELECT link, audio_url FROM dispatches WHERE link IN (${links.map(() => "?").join(",")})`, links);
+          known = new Map(rows.map((r) => [r.link, r.audio_url]));
         } catch { /* if the check fails, fall back to trying every insert, as before */ }
       }
       for (const item of items) {
-        if (item.link && known.has(item.link)) continue;
+        if (item.link && known.has(item.link)) {
+          // Episodes stored before audio addresses were kept get theirs once.
+          if (item.audioUrl && !known.get(item.link)) {
+            await dbRun(`UPDATE dispatches SET audio_url = ?, duration = ? WHERE link = ?`, [item.audioUrl, item.duration, item.link]);
+          }
+          continue;
+        }
         const headline = stripHtml(item.title);
         const excerpt = truncate(item.isAudio ? cleanPodcastText(item.summary) : stripHtml(item.summary), 160);
         if (!headline || !item.link) continue;
         const info = await dbRun(
-          `INSERT OR IGNORE INTO dispatches (name, outlet, beat, date, headline, excerpt, link, tip_url, subscribe_url, image_url) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+          `INSERT OR IGNORE INTO dispatches (name, outlet, beat, date, headline, excerpt, link, tip_url, subscribe_url, image_url, audio_url, duration) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
           [
             item.author?.trim() || feed.default_author || feed.outlet,
             feed.outlet,
@@ -8611,6 +8640,8 @@ async function importAllFeeds() {
             feed.tip_url || "",
             feed.subscribe_url || "",
             item.image || "",
+            item.audioUrl || null,
+            item.duration || null,
           ]
         );
         if (info.changes) feedAdded++;

@@ -568,10 +568,83 @@
     return `<div class="vq-actions ${cls || ""}">${save}${videoShareButton(d)}${support}${tuneButton(d, "video-tune")}</div>`;
   }
 
+  // ---------- In-app podcast player (iPhone app only) ----------
+  // The audio itself runs in the native PodcastPlayer plugin, so it keeps going
+  // with the phone locked. Without the plugin (web, Android, older app builds)
+  // nothing here shows. The listening position stays on the phone.
+  const podState = { url: "", title: "", show: "", state: "idle" };
+
+  function podPlayer() {
+    const p = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.PodcastPlayer;
+    return p && p.play ? p : null;
+  }
+
+  function podIsOn(url) { return podState.url === url && (podState.state === "playing" || podState.state === "loading"); }
+
+  function podButtonLabel(url, secs) {
+    if (podIsOn(url)) return "❚❚ Pause";
+    const mins = Math.round(Number(secs) / 60);
+    return mins > 0 ? `▶ Play · ${mins} min` : "▶ Play";
+  }
+
+  function podPlayButton(d) {
+    if (!podPlayer() || !/^https?:\/\//i.test(d.audio_url || "")) return "";
+    return `<button type="button" class="pod-play" data-pod-url="${escapeHtml(d.audio_url)}" data-pod-title="${escapeHtml(d.headline || d.title || "")}" data-pod-show="${escapeHtml(d.outlet || "")}" data-pod-art="${escapeHtml(d.image_url || "")}" data-pod-secs="${Number(d.duration) || 0}">${podButtonLabel(d.audio_url, d.duration)}</button>`;
+  }
+
+  function paintPodcastPlayer() {
+    document.querySelectorAll(".pod-play").forEach((b) => { b.textContent = podButtonLabel(b.dataset.podUrl, b.dataset.podSecs); });
+    let bar = document.getElementById("podMini");
+    const active = !!podState.url && podState.state !== "idle";
+    document.body.classList.toggle("has-pod-mini", active);
+    if (!active) { if (bar) bar.remove(); return; }
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "podMini";
+      bar.className = "pod-mini";
+      bar.innerHTML = `<div class="pod-mini-text"><strong></strong><span></span></div>
+        <button type="button" data-pod-cmd="back" aria-label="Back 15 seconds">−15</button>
+        <button type="button" data-pod-cmd="toggle"></button>
+        <button type="button" data-pod-cmd="ahead" aria-label="Ahead 30 seconds">+30</button>
+        <button type="button" data-pod-cmd="stop" aria-label="Close player">✕</button>`;
+      document.body.appendChild(bar);
+    }
+    bar.querySelector("strong").textContent = podState.title;
+    bar.querySelector("span").textContent = podState.state === "failed" ? "Couldn't play. Tap ▶ to retry."
+      : podState.state === "loading" ? "Loading" : podState.show;
+    const on = podIsOn(podState.url);
+    const t = bar.querySelector('[data-pod-cmd="toggle"]');
+    t.textContent = on ? "❚❚" : "▶";
+    t.setAttribute("aria-label", on ? "Pause" : "Play");
+  }
+
+  function initPodcastPlayer() {
+    const player = podPlayer();
+    if (!player) return;
+    const take = (s) => { if (s && typeof s.state === "string") { Object.assign(podState, s); paintPodcastPlayer(); } };
+    player.addListener("state", take);
+    player.getState().then(take).catch(() => {}); // audio may still be running after a page reload
+    document.addEventListener("click", (e) => {
+      const row = e.target.closest(".pod-play");
+      const cmd = e.target.closest("[data-pod-cmd]");
+      if (!row && !cmd) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (row && podIsOn(row.dataset.podUrl)) player.pause();
+      else if (row) player.play({ url: row.dataset.podUrl, title: row.dataset.podTitle, show: row.dataset.podShow, artwork: row.dataset.podArt });
+      else if (cmd.dataset.podCmd === "toggle") player.toggle();
+      else if (cmd.dataset.podCmd === "back") player.seekBy({ seconds: -15 });
+      else if (cmd.dataset.podCmd === "ahead") player.seekBy({ seconds: 30 });
+      else player.stop();
+    }, true);
+  }
+
+  initPodcastPlayer();
+
   // Bottom action row for every card shape. Videos get Save/Support in the
   // top band instead, so only the Follow control stays down here.
   function cardActionsHtml(d, withShare) {
-    if (d.is_podcast) return `${saveButton(d)}${withShare ? storyShareButton(d) : ""}${tuneButton(d, "video-tune")}`;
+    if (d.is_podcast) return `${podPlayButton(d)}${saveButton(d)}${withShare ? storyShareButton(d) : ""}${tuneButton(d, "video-tune")}`;
     return d.is_video ? videoQuietActions(d) : `${tipSubscribeBadge(d)}${sprayAddButton(d)}${saveButton(d)}${withShare ? storyShareButton(d) : ""}${tuneButton(d)}`;
   }
 
