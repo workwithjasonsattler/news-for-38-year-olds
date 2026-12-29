@@ -564,8 +564,7 @@
   function videoQuietActions(d, cls) {
     const url = d.tip_url || d.subscribe_url;
     const support = url ? `<a class="video-support-btn vq-support" href="${escapeHtml(url)}" target="_blank" rel="noopener">Support</a>` : "";
-    const save = saveButton(d).replace('class="save-btn"', 'class="save-btn vq-save" aria-label="Save for later"');
-    return `<div class="vq-actions ${cls || ""}">${save}${videoShareButton(d)}${support}${tuneButton(d, "video-tune")}</div>`;
+    return `<div class="vq-actions ${cls || ""}">${support}${tuneButton(d, "video-tune")}</div>`;
   }
 
   // ---------- In-app podcast player (iPhone app only) ----------
@@ -593,7 +592,9 @@
   }
 
   function paintPodcastPlayer() {
-    document.querySelectorAll(".pod-play").forEach((b) => { b.textContent = podButtonLabel(b.dataset.podUrl, b.dataset.podSecs); });
+    document.querySelectorAll(".pod-play").forEach((b) => {
+      b.textContent = b.classList.contains("pod-round") ? (podIsOn(b.dataset.podUrl) ? "❚❚" : "▶") : podButtonLabel(b.dataset.podUrl, b.dataset.podSecs);
+    });
     let bar = document.getElementById("podMini");
     const active = !!podState.url && podState.state !== "idle";
     document.body.classList.toggle("has-pod-mini", active);
@@ -644,7 +645,7 @@
   // Bottom action row for every card shape. Videos get Save/Support in the
   // top band instead, so only the Follow control stays down here.
   function cardActionsHtml(d, withShare) {
-    if (d.is_podcast) return `${podPlayButton(d)}${saveButton(d)}${withShare ? storyShareButton(d) : ""}${tuneButton(d, "video-tune")}`;
+    if (d.is_podcast) return `${podPlayButton(d)}${videoQuietActions(d)}`;
     return d.is_video ? videoQuietActions(d) : `${tipSubscribeBadge(d)}${sprayAddButton(d)}${saveButton(d)}${withShare ? storyShareButton(d) : ""}${tuneButton(d)}`;
   }
 
@@ -1109,10 +1110,18 @@
   let videoTopShown = false;
   // Videos | Podcasts pill. Podcast tweaks use their own device-held list so the
   // two never mix. Not remembered between launches: Videos is always the default.
-  let videosPill = "videos";
+  let videosPill = "all";
   const PODCAST_EDITS_KEY = "source_podcast_edits";
   const PODCAST_PACK_SLUG = "progressive-podcasts";
-  function onPodcasts() { return videosPill === "podcasts"; }
+  let tuneKind = null; // set while acting on a row in the All list
+  function onPodcasts() { return (tuneKind || videosPill) === "podcasts"; }
+  function editsFor(kind) {
+    const was = tuneKind; tuneKind = kind;
+    const edits = readVideoEdits();
+    tuneKind = was;
+    return edits;
+  }
+  const playKind = (d) => (d.is_podcast ? "podcasts" : "videos");
   function videoEditsKey() { return onPodcasts() ? PODCAST_EDITS_KEY : VIDEO_EDITS_KEY; }
   function readVideoEdits() {
     try { const v = JSON.parse(localStorage.getItem(videoEditsKey()) || "{}"); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; } catch (e) { return {}; }
@@ -1157,12 +1166,22 @@
     else if (mode === "top") msg = onPodcasts() ? `${ch} is a top show. Its last 24 hours go first.` : `${ch} is a top channel. Its last 24 hours go first.`;
     else if (mode === "fold") msg = `Showing fewer ${onPodcasts() ? "episodes" : "videos"} from ${ch}.`;
     else msg = `Showing all ${onPodcasts() ? "episodes" : "videos"} from ${ch}.`;
-    toastAction(msg, "Undo", () => { setVideoMode(ch, prev); afterVideoChange(); });
+    const kind = tuneKind;
+    toastAction(msg, "Undo", () => { tuneKind = kind; setVideoMode(ch, prev); afterVideoChange(); });
     afterVideoChange();
+  }
+
+  async function saveFromSheet(item) {
+    if (!currentUser) { requireSignIn("Sign in to save this.", () => saveFromSheet(item)); return; }
+    try {
+      await api("/api/my/saves", { method: "POST", body: JSON.stringify(item) });
+      toast("Saved.");
+    } catch (e) { toast("Couldn't save that. Try again."); }
   }
 
   function openVideoTuneSheet(src) {
     closeTuneSheet();
+    tuneKind = src.podcast ? "podcasts" : "videos";
     const pod = !!src.podcast;
     const ch = src.outlet || src.label || (pod ? "this show" : "this channel");
     const cur = videoModeFor(ch);
@@ -1177,6 +1196,7 @@
           <button class="spray-picker-close" id="tuneClose" aria-label="Close">\u00d7</button>
         </div>
         <p class="spray-picker-sub">Changes only your own ${pod ? "podcasts" : "videos"}. Saved on this device.</p>
+        ${src.item && src.item.link ? `<div class="tune-row"><button type="button" class="tune-opt" id="tuneSaveBtn"><span class="tune-opt-title">\u2606 Save</span></button><button type="button" class="tune-opt" id="tuneShareBtn"><span class="tune-opt-title">Share \u2197</span></button></div>` : ""}
         ${opt("top", pod ? "Top show" : "Top channel", pod ? "Their episodes from the last 24 hours go first, in their own labeled section." : "Their videos from the last 24 hours go first, in their own labeled section.")}
         ${opt("on", pod ? "Show all their episodes" : "Show all their videos", pod ? "Every episode, newest first." : "Everything they post, newest first.")}
         ${opt("fold", "Show fewer", pod ? "Their newest episode each day shows. The rest fold into one row." : "Their newest video each day shows. The rest fold into one row.")}
@@ -1200,6 +1220,10 @@
     el.addEventListener("click", (e) => { if (e.target === el) closeTuneSheet(); });
     el.querySelector("#tuneClose").addEventListener("click", closeTuneSheet);
     el.querySelectorAll(".tune-opt[data-mode]").forEach(b => b.addEventListener("click", () => applyVideoMode(src, b.dataset.mode)));
+    const share = el.querySelector("#tuneShareBtn");
+    if (share) share.addEventListener("click", () => { closeTuneSheet(); doShare(src.item.link, src.item.title); });
+    const save = el.querySelector("#tuneSaveBtn");
+    if (save) save.addEventListener("click", () => { closeTuneSheet(); saveFromSheet(src.item); });
     const mi = el.querySelector("#tuneMuteInput");
     const doMute = async () => {
       const word = await addMute(mi.value);
@@ -1229,7 +1253,7 @@
     const packBtn = el.querySelector("#tunePackBtn");
     if (packBtn) packBtn.addEventListener("click", () => {
       closeTuneSheet();
-      const plain = Object.assign({}, src); delete plain.video; delete plain.podcast; delete plain.support_url;
+      const plain = Object.assign({}, src); delete plain.video; delete plain.podcast; delete plain.support_url; delete plain.item;
       openSprayPicker(plain);
     });
     const rmBtn = el.querySelector("#tuneRemoveBtn");
@@ -1402,13 +1426,119 @@
   }
 
   // Splits a newest-first list into normal / head / folded entries for channels set to "Show fewer".
-  function videoFoldEntries(list) {
+  const newestFirst = (a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0);
+  const oncePerLink = (list) => { const seen = new Set(); return list.filter((d) => d && d.link && !seen.has(d.link) && seen.add(d.link)); };
+  const normTitle = (t) => String(t || "").split("|")[0].toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+  // Top Stories that have a matching video or episode: the newest one of each.
+  async function playStories(videos, shows) {
+    let items = lastAllShown;
+    if (!items || !items.length) items = await fetchReadItems().catch(() => []);
+    let groups = [];
+    for (const hours of [6, 12, 24, 48]) {
+      const found = relCluster(topPoolFor(items, hours)).clusters;
+      if (found.length > groups.length) groups = found;
+      if (groups.length >= 3) break;
+    }
+    const used = new Set();
+    const out = [];
+    for (const c of groups.slice(0, TOP_STORIES_CAP)) {
+      const lead = c.items.slice().sort(newestFirst)[0];
+      const pick = (list) => {
+        const hits = [];
+        c.items.forEach((story) => relatedMatches(story, list).forEach((m) => { if (!used.has(m.item.link)) hits.push(m.item); }));
+        return hits.sort(newestFirst)[0];
+      };
+      const video = pick(videos);
+      const episode = pick(shows);
+      if (!video && !episode) continue;
+      [video, episode].forEach((d) => { if (d) used.add(d.link); });
+      out.push({ lead, sources: c.outlets.length, video, episode });
+      if (out.length === 3) break;
+    }
+    return { out, used };
+  }
+
+  function playRow(d, storyTitle) {
+    const pod = !!d.is_podcast;
+    const name = pod ? d.outlet : videoChannelOf(d);
+    const title = String(d.headline || "").trim();
+    const link = escapeHtml(d.link || "#");
+    const mins = Math.round(Number(d.duration) / 60);
+    const meta = [pod ? "Podcast" : "Video", name, pod && mins > 0 ? `${mins} min` : "", storyTitle ? "" : relTime(d.date)].filter(Boolean).join(" \u00b7 ");
+    // A video titled like the headline above it would just repeat it.
+    const showTitle = !storyTitle || normTitle(title) !== normTitle(storyTitle);
+    const words = showTitle ? `<a class="pl-title" href="${link}" target="_blank" rel="noopener">${escapeHtml(title)}</a>` : "";
+    let art;
+    if (!pod) {
+      art = `<a class="pl-thumb" href="${link}" target="_blank" rel="noopener" aria-label="Play video">${d.image_url ? `<img src="${escapeHtml(d.image_url)}" alt="" loading="lazy">` : ""}<span aria-hidden="true">\u25b6</span></a>`;
+    } else if (podPlayer() && /^https?:\/\//i.test(d.audio_url || "")) {
+      art = `<button type="button" class="pod-play pod-round" aria-label="Play or pause episode" data-pod-url="${escapeHtml(d.audio_url)}" data-pod-title="${escapeHtml(title)}" data-pod-show="${escapeHtml(d.outlet || "")}" data-pod-art="${escapeHtml(d.image_url || "")}" data-pod-secs="${Number(d.duration) || 0}">${podIsOn(d.audio_url) ? "\u275a\u275a" : "\u25b6"}</button>`;
+    } else {
+      art = `<a class="pod-round" href="${link}" target="_blank" rel="noopener" aria-label="Open episode">\u25b6</a>`;
+    }
+    return `<div class="pl-row${pod ? " pl-audio" : ""}">${art}<div class="pl-text"><div class="pl-meta">${escapeHtml(meta)}</div>${words}${videoQuietActions(d, "pl-actions")}</div></div>`;
+  }
+
+  async function renderPlayAll(quiet) {
+    const main = document.getElementById("main");
+    tuneKind = null;
+    if (!quiet) main.innerHTML = stateBlock({ spin: true });
+    const [rawVideos, rawShows] = await Promise.all([
+      fetchItemsForSprayKey("__youtube").catch(() => []),
+      fetchItemsForSprayKey("__podcasts").catch(() => [])
+    ]);
+    if (videosPill !== "all" || activeTab !== "videos") return;
+    const edits = { videos: editsFor("videos"), podcasts: editsFor("podcasts") };
+    const nameOf = (d) => (d.is_podcast ? d.outlet : videoChannelOf(d));
+    const modeOf = (d) => edits[playKind(d)][nameOf(d)];
+    const visible = (list) => oncePerLink(list).filter((d) => modeOf(d) !== "hidden").sort(newestFirst);
+    const videos = visible(rawVideos);
+    const shows = visible(rawShows);
+    let all = videos.concat(shows).sort(newestFirst);
+    if (podFilter && !all.some((d) => nameOf(d) === podFilter)) podFilter = null;
+
+    let stories = "";
+    let used = new Set();
+    if (!podFilter) {
+      const found = await playStories(videos, shows);
+      if (videosPill !== "all" || activeTab !== "videos") return;
+      used = found.used;
+      stories = found.out.map((x) => `<section class="pl-story"><h2>${escapeHtml(x.lead.headline || "")}</h2>
+        <div class="pl-count">${x.sources} of your sources cover this. <a href="${escapeHtml(x.lead.link || "#")}" target="_blank" rel="noopener">Read the story</a></div>
+        ${x.video ? playRow(x.video, x.lead.headline) : ""}${x.episode ? playRow(x.episode, x.lead.headline) : ""}</section>`).join("");
+    }
+
+    let rest = (podFilter ? all.filter((d) => nameOf(d) === podFilter) : all.filter((d) => !used.has(d.link))).slice(0, 60);
+    const cutoff = Date.now() - 24 * 3600 * 1000;
+    const top = rest.filter((d) => modeOf(d) === "top" && new Date(d.date).getTime() >= cutoff);
+    rest = rest.filter((d) => !top.includes(d));
+    const list = [];
+    if (top.length) list.push(`<div class="pod-day">Your top channels and shows \u00b7 last 24 hours</div>`, ...top.map((d) => playRow(d)), `<div class="pod-day">Everything else</div>`);
+    videoFoldEntries(rest, modeOf).forEach((e) => {
+      const row = playRow(e.d);
+      if (e.role === "folded") list.push(foldItemHtml(e, row));
+      else list.push(e.role === "head" ? row + foldToggleHtml(e) : row);
+    });
+
+    main.innerHTML = `<div class="source-single-col-screen">${videosPillRowHtml()}${stories}
+      <section class="pl-rest"><h2 class="pl-h">Everything else, newest first</h2>
+      ${podTilesHtml(all, "all")}${list.join("")}${all.length ? "" : `<p class="pl-count">Couldn\u2019t load videos or podcasts. Pull down to try again.</p>`}
+      <div class="pl-add">${addChannelBarHtml()}${addPodcastBarHtml()}</div></section></div>`;
+    wireAddChannelBar(main);
+    wireVideosPills(main);
+    wirePodTiles(main);
+    refreshFeedCaption();
+    paintPodcastPlayer();
+  }
+
+  function videoFoldEntries(list, modeOf) {
     const firstOfDay = new Map();
     const groups = new Map();
     const folded = new Set();
     for (const d of list) {
       const ch = videoChannelOf(d);
-      if (!ch || videoModeFor(ch) !== "fold") continue;
+      if (!ch || (modeOf ? modeOf(d) : videoModeFor(ch)) !== "fold") continue;
       const k = ch + "|" + new Date(d.date || 0).toDateString();
       if (!firstOfDay.has(k)) { firstOfDay.set(k, d); continue; }
       const head = firstOfDay.get(k);
@@ -1428,7 +1558,7 @@
 
   function videosPillRowHtml() {
     const b = (k, label) => `<button type="button" class="spray-pill vid-pill${videosPill === k ? " active" : ""}" data-vpill="${k}" aria-pressed="${videosPill === k}"><span class="spray-pill-label">${label}</span></button>`;
-    return `<div class="vid-pill-row" role="group" aria-label="Videos or podcasts">${b("videos", "Videos")}${b("podcasts", "Podcasts")}</div>`;
+    return `<div class="vid-pill-row" role="group" aria-label="All, videos or podcasts">${b("all", "All")}${b("videos", "Videos")}${b("podcasts", "Podcasts")}</div>`;
   }
   function wireVideosPills(root) {
     root.querySelectorAll("[data-vpill]").forEach(btn => btn.addEventListener("click", () => {
@@ -1460,25 +1590,28 @@
   const POD_SEEN_KEY = "source_pod_seen";
   let podFilter = null;
   function podSeenMap() { try { const o = JSON.parse(localStorage.getItem(POD_SEEN_KEY) || "{}"); return o && typeof o === "object" ? o : {}; } catch (_) { return {}; } }
-  function podTilesHtml(list, pod) {
+  function podTilesHtml(list, kind) {
+    const mixed = kind === "all";
     const seen = podSeenMap(), names = [];
     list.forEach(d => { const c = videoChannelOf(d); if (c && !names.includes(c)) names.push(c); });
-    const edits = readVideoEdits();
+    const edits = mixed ? Object.assign({}, editsFor("videos"), editsFor("podcasts")) : readVideoEdits();
     const tops = names.filter(n => edits[n] === "top").slice(0, 10);
     const shown = (tops.length ? tops : names).slice(0, 10);
-    const what = pod ? "show" : "channel", ep = pod ? "episode" : "video";
+    const isPod = (n) => (mixed ? list.some(d => videoChannelOf(d) === n && d.is_podcast) : !!kind);
+    const what = mixed ? "source" : kind ? "show" : "channel", ep = mixed ? "video or episode" : kind ? "episode" : "video";
     const logoFor = n => { const hit = list.find(d => videoChannelOf(d) === n && d.channel_logo); return hit ? hit.channel_logo : ""; };
     const tiles = shown.map(n => {
       const newest = list.find(d => videoChannelOf(d) === n);
       const fresh = newest && (Date.parse(newest.date) || 0) > (seen[n] || 0) && Object.keys(seen).length > 0;
       // Channels: the YouTube channel logo, then the outlet logo. Shows: the outlet's show art, then the newest episode's art.
       const outletLogo = `/api/logo?o=${encodeURIComponent(n)}`;
+      const pod = isPod(n);
       const primary = pod ? outletLogo : (logoFor(n) || outletLogo);
       const fallback = pod ? ((newest && newest.image_url) || "") : (logoFor(n) ? outletLogo : "");
       const art = `<img class="tile-art" src="${escapeHtml(primary)}" data-fb="${escapeHtml(fallback)}" alt="" loading="lazy" onerror="if(this.dataset.fb){var f=this.dataset.fb;this.dataset.fb='';this.src=f}else{this.remove()}">`;
-      return `<button type="button" class="story-tile${podFilter === n ? " is-active" : ""}" data-podshow="${escapeHtml(n)}" aria-pressed="${podFilter === n}"><span class="story-tile-box" style="background:${storyTileColor(n)}">${escapeHtml(storyInitials(n))}${art}${fresh ? '<span class="story-dot"></span>' : ""}</span><span class="story-tile-name">${escapeHtml(n)}</span></button>`;
+      return `<button type="button" class="story-tile${podFilter === n ? " is-active" : ""}" data-podshow="${escapeHtml(n)}" aria-pressed="${podFilter === n}"><span class="story-tile-box${mixed && pod ? " tile-round" : ""}" style="background:${storyTileColor(n)}">${escapeHtml(storyInitials(n))}${art}${fresh ? '<span class="story-dot"></span>' : ""}</span><span class="story-tile-name">${escapeHtml(n)}</span></button>`;
     }).join("");
-    const plus = `<button type="button" class="story-tile story-tile-add" data-tileadd="${pod ? "pod" : "vid"}" aria-label="Add a ${what}"><span class="story-tile-box story-tile-plus">+</span><span class="story-tile-name">Add</span></button>`;
+    const plus = mixed ? "" : `<button type="button" class="story-tile story-tile-add" data-tileadd="${kind ? "pod" : "vid"}" aria-label="Add a ${what}"><span class="story-tile-box story-tile-plus">+</span><span class="story-tile-name">Add</span></button>`;
     const line = podFilter
       ? `<div class="stories-filter"><span>Showing only <strong>${escapeHtml(podFilter)}</strong>, newest first.</span><button type="button" class="stories-filter-clear" data-podclear="1">Show everything</button></div>`
       : `<div class="stories-cap">${tops.length ? `Your top ${what}s. ` : ""}A dot on a ${what} means a new ${ep} since you last tapped it.</div>`;
@@ -1526,6 +1659,12 @@
     const quiet = !!(opts && opts.quiet);
     const main = document.getElementById("main");
     const keepY = quiet ? (window.scrollY || 0) : 0;
+    tuneKind = null;
+    if (videosPill === "all") {
+      await renderPlayAll(quiet && !!main.querySelector(".vid-pill-row"));
+      if (quiet) window.scrollTo(0, keepY);
+      return;
+    }
     const pod = onPodcasts();
     const hasShell = !!main.querySelector(".vid-pill-row");
     if (!quiet && !hasShell) main.innerHTML = stateBlock({ title: pod ? "Loading Podcasts" : "Loading Videos", body: pod ? "Progressive Podcasts" : "Best of YouTube", spin: true });
@@ -2081,6 +2220,7 @@
     if (d.is_podcast) { src.video = true; src.podcast = true; }
     if (d.is_video || d.is_podcast) src.support_url = d.tip_url || d.subscribe_url || "";
     if ((d.is_video || d.is_podcast) && d.reader_added) { src.reader_added = true; src.custom_source_id = d.custom_source_id; }
+    if ((d.is_video || d.is_podcast) && d.link) src.item = { link: d.link, title: d.headline || d.title || "", excerpt: String(d.excerpt || "").slice(0, 400), image_url: d.image_url || "", outlet: d.outlet || "", published_at: d.date || "", tip_url: d.tip_url || "", subscribe_url: d.subscribe_url || "" };
     const name = escapeHtml(src.label || (d.is_podcast ? "this show" : d.is_video ? "this channel" : "this source"));
     return `<button type="button" class="tune-btn src-menu-btn${cls ? " " + cls : ""}" data-tune='${escapeHtml(JSON.stringify(src))}' aria-label="Options for ${name}" title="Options for ${name}">${DOTS_SVG}</button>`;
   }
@@ -2336,6 +2476,11 @@
       const gone = [];
       if (v.hidden) gone.push(`${v.hidden} channel${v.hidden === 1 ? "" : "s"}`);
       if (own) gone.push(`${own} muted word${own === 1 ? "" : "s"}`);
+      if (videosPill === "all") {
+        const n = Object.values(editsFor("videos")).concat(Object.values(editsFor("podcasts"))).filter((m) => m === "hidden").length;
+        el.textContent = "Matched to Top Stories by title. Newest first under each story." + (n ? ` Hidden by you: ${n}. Restore them under Videos or Podcasts.` : "");
+        return;
+      }
       const pod = onPodcasts();
       const unit = pod ? "show" : "channel";
       const lead = pod ? "Your podcasts. Newest episode first." : "Your videos. Newest first.";

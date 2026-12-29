@@ -3861,3 +3861,25 @@ body.imgs-off .card-scroll-media, body.imgs-off .card-thumb, body.imgs-off .feed
 .pod-mini-text strong, .pod-mini-text span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .pod-mini button { min-width: 44px; height: 44px; border: 0; background: none; color: #fff; font-size: 14px; font-weight: 600; font-family: inherit; cursor: pointer; }
 body.has-pod-mini #main { padding-bottom: 170px; }
+
+/* Play, All: matches under Top Stories, then everything else */
+.pl-story, .pl-rest { border-top: 2px solid var(--ink); padding: 18px 16px; }
+.pl-story h2 { margin: 0 0 6px; font-family: var(--display); font-size: 21px; line-height: 1.15; }
+.pl-h { margin: 0 0 12px; font-family: var(--display); font-size: 17px; }
+.pl-count { font-size: 13px; color: var(--ink-muted); }
+.pl-count a { color: var(--ink); text-decoration: underline; }
+.pl-row { display: flex; gap: 12px; align-items: flex-start; margin-top: 14px; }
+.pl-audio { align-items: center; background: #F2F2F0; border-radius: 20px; padding: 10px 12px; }
+.pl-text { flex: 1; min-width: 0; }
+.pl-meta { font-size: 13px; color: var(--ink-muted); }
+.pl-title { display: block; margin-top: 2px; font-size: 15px; line-height: 1.3; color: var(--ink); text-decoration: none; }
+.pl-actions { display: flex; align-items: center; gap: 12px; margin: 0; padding: 0; }
+.pl-actions .tune-btn { margin-left: auto; }
+.pl-thumb { position: relative; flex: none; width: 112px; height: 72px; border-radius: 8px; overflow: hidden; background: #C9CACF; color: #fff; display: flex; align-items: center; justify-content: center; text-decoration: none; }
+.pl-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.pl-thumb span { position: relative; text-shadow: 0 1px 4px rgba(0,0,0,0.6); }
+.pod-round, .pod-play.pod-round { flex: none; width: 52px; height: 52px; min-height: 52px; padding: 0; border: 0; border-radius: 26px; background: #14161B; color: #fff; font-size: 16px; display: flex; align-items: center; justify-content: center; text-decoration: none; cursor: pointer; }
+.pl-add { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.story-tile-box.tile-round { border-radius: 50%; }
+.tune-row { display: flex; gap: 8px; }
+.tune-row .tune-opt { flex: 1; }
