@@ -3879,3 +3879,5 @@ body.has-pod-mini #main { padding-bottom: 170px; }
 .story-tile-box.tile-round { border-radius: 50%; }
 .tune-row { display: flex; gap: 8px; }
 .tune-row .tune-opt { flex: 1; }
+.yr-row { display:flex; justify-content:space-between; align-items:center; gap:12px; width:100%; min-height:48px; padding:0; background:none; border:0; border-bottom:1px solid var(--line); font:inherit; font-size:17px; color:var(--ink); text-align:left; cursor:pointer; }
+.yr-val { color:var(--ink-muted); white-space:nowrap; }

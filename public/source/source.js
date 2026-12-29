@@ -7975,13 +7975,12 @@
     let pills = [];
     try { pills = await getSprayBarPills(); } catch (e) { /* ignore */ }
     if (activeTab !== "you") return;
+    const row = (id, label, value) => `<button type="button" class="yr-row" id="${id}"><span>${label}</span><span class="yr-val">${escapeHtml(value)} \u203a</span></button>`;
+    const group = (title, rows) => `<h2>${title}</h2>${rows}`;
     const w = (id, text) => `<button type="button" class="yr" id="${id}">${escapeHtml(text)}</button>`;
     const n = (c, one) => `${c} ${one}${c === 1 ? "" : "s"}`;
     const c = feedEditCounts();
     const muted = c.muted + c.defs.length;
-    const quiet = [muted ? `muted ${w("yMutes", n(muted, "word"))}` : "", c.hidden ? `hidden ${w("yHidden", n(c.hidden, "source"))}` : ""].filter(Boolean);
-    const names = pills.slice(0, 2).map(p => p.label);
-    const reading = pills.length > 2 ? `${names.join(", ")} and ${pills.length - 2} more` : names.join(" and ") || "All";
     const imgs = !document.body.classList.contains("imgs-off");
     const view = getReadDisplay();
     const backs = sup ? sup.outlets.length + (sup.listed || []).length : 0;
@@ -7989,10 +7988,12 @@
     const shown = youAllSaves ? saves : saves.slice(0, 2);
     main.innerHTML = `<div class="source-single-col-screen you-rules">
       <h1>Your rules.</h1>
-      <div class="yr-hint">Tap anything underlined to change it.</div>
-      <p>You read ${w("youSourcesRow", reading)}. You can ${w("yAdd", "add any site")}, even one we don\u2019t have yet.</p>
-      <p>${topN > 0 ? `${w("yTop", "Top Stories is on")}, ranked by how many of your sources cover each, showing ${w("yTopLook", `${topSize()} at a time, ${topStyle() === "picture" && imgs ? "with pictures" : "without pictures"}`)}. Below it, ` : `${w("yTop", "Top Stories is off")}. Stories show `}${w("yOrder", oldestChosen() ? "oldest comes first" : relevanceOn ? "what your sources agree on comes first" : "newest comes first")}.${quiet.length ? ` You\u2019ve ${quiet.join(" and ")}.` : ""} Stories are in ${w("yView", `${view.charAt(0).toUpperCase() + view.slice(1)} view, images ${imgs ? "on" : "off"}`)}.</p>
-      <p>${currentUser ? `Your saves are ${w("ySaves", vis.is_public ? "public" : "private")}${vis.is_public ? " to anyone with the link" : ""}. ` : ""}You back ${backs ? w("yBack", n(backs, "publication")) : `nobody yet. ${w("yBack", "Add who you back")}`}. ${backs ? `That list is ${w("yBackVis", sup.isPublic ? "public" : "private")}. ` : ""}Your racks are in ${w("yShare", "Share")}.</p>
+      <div class="yr-hint">Tap a row to change it.</div>
+      ${group("What you read", row("youSourcesRow", "Sources", pills.length > 1 ? `All + ${pills.length - 1}` : "All") + row("yAdd", "Add a site", ""))}
+      ${group("Top Stories", row("yTop", "Show", topN > 0 ? "On" : "Off") + (topN > 0 ? row("yTopLook", "How many", String(topSize())) + row("yPics", "Pictures", topStyle() === "picture" && imgs ? "On" : "Off") : ""))}
+      ${group(topN > 0 ? "Everything else" : "Your stories", row("yOrder", "Order", oldestChosen() ? "Oldest first" : relevanceOn ? "Relevance" : "Newest first") + row("yView", "View", view.charAt(0).toUpperCase() + view.slice(1)) + row("yImgs", "Images", imgs ? "On" : "Off"))}
+      ${muted || c.hidden ? group("Hidden from you", (muted ? row("yMutes", "Muted words", !c.defs.length ? String(muted) : !c.muted ? `${muted} (set by default)` : `${muted} (${c.defs.length} by default)`) : "") + (c.hidden ? row("yHidden", "Hidden sources", String(c.hidden)) : "")) : ""}
+      ${group("What others see", (currentUser ? row("ySaves", "Saves", vis.is_public ? "Public" : "Private") : "") + row("yBack", "Who you back", backs ? String(backs) : "None yet") + (backs ? row("yBackVis", "That list", sup.isPublic ? "Public" : "Private") : "") + row("yShare", "Your racks", "In Share"))}
       ${ios ? `<button type="button" class="yr-widget" id="yWidget"><strong>Add the widget to your iPhone</strong><span>The day\u2019s top stories, one per source</span></button>` : ""}
       ${currentUser && saves.length ? `<h2>Saved</h2>${shown.map(x => `<div class="yr-save" data-save-id="${x.id}"><a href="${escapeHtml(x.link)}" target="_blank" rel="noopener">${escapeHtml(x.title)}<span>${escapeHtml(x.outlet || "")}</span></a><button type="button" data-rm="${x.id}" aria-label="Remove">\u00d7</button></div>`).join("")}
         <div class="yr-ends">${saves.length > 2 ? w("yAll", youAllSaves ? "Show fewer" : `See all ${saves.length}`) : ""} ${vis.is_public && vis.share_slug ? w("yCopy", "Copy saves link") : ""}</div>` : ""}
@@ -8012,8 +8013,8 @@
       const el = youSheet("Add any site", `<p>Paste its address, even one we don\u2019t have yet.</p><input class="create-flow-input" id="quickAddFeedInput" aria-label="Site address" style="font-size:16px"><button type="button" class="btn" id="ySiteAdd">Add</button>`);
       el.querySelector("#ySiteAdd").addEventListener("click", (e) => quickAddFeed(el.querySelector("#quickAddFeedInput"), e.currentTarget));
     });
-    ["#yTop", "#yTopLook", "#yOrder"].forEach(id => on(id, () => openDisplaySheet("top")));
-    on("#yView", () => openDisplaySheet("view"));
+    ["#yTop", "#yTopLook", "#yPics", "#yOrder"].forEach(id => on(id, () => openDisplaySheet("top")));
+    ["#yView", "#yImgs"].forEach(id => on(id, () => openDisplaySheet("view")));
     on("#yMutes", () => openYourFeedScreen());
     on("#yHidden", () => openYourFeedScreen());
     const backSheet = () => mountSupportCard(youSheet("Who you back", `<div id="ySupport"></div>`).querySelector("#ySupport"));
