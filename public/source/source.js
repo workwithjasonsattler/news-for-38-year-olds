@@ -1428,47 +1428,14 @@
   // Splits a newest-first list into normal / head / folded entries for channels set to "Show fewer".
   const newestFirst = (a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0);
   const oncePerLink = (list) => { const seen = new Set(); return list.filter((d) => d && d.link && !seen.has(d.link) && seen.add(d.link)); };
-  const normTitle = (t) => String(t || "").split("|")[0].toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-
-  // Top Stories that have a matching video or episode: the newest one of each.
-  async function playStories(videos, shows) {
-    let items = lastAllShown;
-    if (!items || !items.length) items = await fetchReadItems().catch(() => []);
-    let groups = [];
-    for (const hours of [6, 12, 24, 48]) {
-      const found = relCluster(topPoolFor(items, hours)).clusters;
-      if (found.length > groups.length) groups = found;
-      if (groups.length >= 3) break;
-    }
-    const used = new Set();
-    const out = [];
-    for (const c of groups.slice(0, TOP_STORIES_CAP)) {
-      const lead = c.items.slice().sort(newestFirst)[0];
-      const pick = (list) => {
-        const hits = [];
-        c.items.forEach((story) => relatedMatches(story, list).forEach((m) => { if (!used.has(m.item.link)) hits.push(m.item); }));
-        return hits.sort(newestFirst)[0];
-      };
-      const video = pick(videos);
-      const episode = pick(shows);
-      if (!video && !episode) continue;
-      [video, episode].forEach((d) => { if (d) used.add(d.link); });
-      out.push({ lead, sources: c.outlets.length, video, episode });
-      if (out.length === 3) break;
-    }
-    return { out, used };
-  }
-
-  function playRow(d, storyTitle) {
+  function playRow(d) {
     const pod = !!d.is_podcast;
     const name = pod ? d.outlet : videoChannelOf(d);
-    const title = String(d.headline || "").trim();
+    const title = String(d.headline || d.title || "").trim(); // videos use title
     const link = escapeHtml(d.link || "#");
     const mins = Math.round(Number(d.duration) / 60);
-    const meta = [pod ? "Podcast" : "Video", name, pod && mins > 0 ? `${mins} min` : "", storyTitle ? "" : relTime(d.date)].filter(Boolean).join(" \u00b7 ");
-    // A video titled like the headline above it would just repeat it.
-    const showTitle = !storyTitle || normTitle(title) !== normTitle(storyTitle);
-    const words = showTitle ? `<a class="pl-title" href="${link}" target="_blank" rel="noopener">${escapeHtml(title)}</a>` : "";
+    const meta = [pod ? "Podcast" : "Video", name, pod && mins > 0 ? `${mins} min` : "", relTime(d.date)].filter(Boolean).join(" \u00b7 ");
+    const words = `<a class="pl-title" href="${link}" target="_blank" rel="noopener">${escapeHtml(title)}</a>`;
     let art;
     if (!pod) {
       art = `<a class="pl-thumb" href="${link}" target="_blank" rel="noopener" aria-label="Play video">${d.image_url ? `<img src="${escapeHtml(d.image_url)}" alt="" loading="lazy">` : ""}<span aria-hidden="true">\u25b6</span></a>`;
@@ -1498,31 +1465,22 @@
     let all = videos.concat(shows).sort(newestFirst);
     if (podFilter && !all.some((d) => nameOf(d) === podFilter)) podFilter = null;
 
-    let stories = "";
-    let used = new Set();
-    if (!podFilter) {
-      const found = await playStories(videos, shows);
-      if (videosPill !== "all" || activeTab !== "videos") return;
-      used = found.used;
-      stories = found.out.map((x) => `<section class="pl-story"><h2>${escapeHtml(x.lead.headline || "")}</h2>
-        <div class="pl-count">${x.sources} of your sources cover this. <a href="${escapeHtml(x.lead.link || "#")}" target="_blank" rel="noopener">Read the story</a></div>
-        ${x.video ? playRow(x.video, x.lead.headline) : ""}${x.episode ? playRow(x.episode, x.lead.headline) : ""}</section>`).join("");
-    }
-
-    let rest = (podFilter ? all.filter((d) => nameOf(d) === podFilter) : all.filter((d) => !used.has(d.link))).slice(0, 60);
+    let rest = (podFilter ? all.filter((d) => nameOf(d) === podFilter) : all).slice(0, 60);
     const cutoff = Date.now() - 24 * 3600 * 1000;
     const top = rest.filter((d) => modeOf(d) === "top" && new Date(d.date).getTime() >= cutoff);
     rest = rest.filter((d) => !top.includes(d));
     const list = [];
-    if (top.length) list.push(`<div class="pod-day">Your top channels and shows \u00b7 last 24 hours</div>`, ...top.map((d) => playRow(d)), `<div class="pod-day">Everything else</div>`);
+    if (top.length) list.push(`<div class="pod-day">Your top channels and shows \u00b7 last 24 hours</div>`, ...top.map((d) => playRow(d)));
+    let lastDay = "";
     videoFoldEntries(rest, modeOf).forEach((e) => {
+      if (e.role !== "folded") { const day = podDayLabel(e.d); if (day && day !== lastDay) { lastDay = day; list.push(`<div class="pod-day">${day}</div>`); } }
       const row = playRow(e.d);
       if (e.role === "folded") list.push(foldItemHtml(e, row));
       else list.push(e.role === "head" ? row + foldToggleHtml(e) : row);
     });
 
-    main.innerHTML = `<div class="source-single-col-screen">${videosPillRowHtml()}${stories}
-      <section class="pl-rest"><h2 class="pl-h">Everything else, newest first</h2>
+    main.innerHTML = `<div class="source-single-col-screen">${videosPillRowHtml()}
+      <section class="pl-rest">
       ${podTilesHtml(all, "all")}${list.join("")}${all.length ? "" : `<p class="pl-count">Couldn\u2019t load videos or podcasts. Pull down to try again.</p>`}
       <div class="pl-add">${addChannelBarHtml()}${addPodcastBarHtml()}</div></section></div>`;
     wireAddChannelBar(main);
@@ -2478,7 +2436,7 @@
       if (own) gone.push(`${own} muted word${own === 1 ? "" : "s"}`);
       if (videosPill === "all") {
         const n = Object.values(editsFor("videos")).concat(Object.values(editsFor("podcasts"))).filter((m) => m === "hidden").length;
-        el.textContent = "Matched to Top Stories by title. Newest first under each story." + (n ? ` Hidden by you: ${n}. Restore them under Videos or Podcasts.` : "");
+        el.textContent = "Your videos and podcasts. Newest first." + (n ? ` Hidden by you: ${n}. Restore them under Videos or Podcasts.` : "");
         return;
       }
       const pod = onPodcasts();
