@@ -1,8 +1,13 @@
 name: Refresh feeds
 
 on:
-  schedule:
-    - cron: "*/10 * * * *"
+  # Paused during migration to Railway.
+  # Once Railway is live:
+  #   1. Uncomment the schedule block below.
+  #   2. Replace https://news-for-38-year-olds.onrender.com/api/import-feeds with your new Railway domain.
+  #   3. Rotate secrets.ADMIN_PASSWORD in GitHub Actions secrets to match Railway.
+  # schedule:
+  #   - cron: "*/10 * * * *"
   workflow_dispatch: {}
 
 jobs:
