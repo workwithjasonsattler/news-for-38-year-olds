@@ -29,7 +29,11 @@ import { buildWidgetTop, countWidgetNew, WIDGET_LABELS } from "./widget-top.mjs"
 import sharp from "sharp";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "letmein";
+const ADMIN_PASSWORD = (process.env.ADMIN_PASSWORD || "").trim();
+if (!ADMIN_PASSWORD) {
+  console.error("FATAL: ADMIN_PASSWORD environment variable is required and cannot be blank.");
+  process.exit(1);
+}
 const PORT = process.env.PORT || 3000;
 
 const DB_URL = process.env.TURSO_DATABASE_URL || `file:${path.join(__dirname, "n38.db")}`;
@@ -1590,6 +1594,7 @@ async function dropDegenerateArtRss() {
 
 // ---------- express app ----------
 const app = express();
+app.set("trust proxy", 1);
 // gzip/brotli compression, as early in the middleware chain as possible so
 // it covers everything downstream: static JS/CSS (source.js/source.css
 // are ~90KB+/~65KB+ raw, meaningfully smaller compressed), every JSON API
@@ -2211,9 +2216,17 @@ app.use(express.static(path.join(__dirname, "public"), {
   },
 }));
 
+function safeSecretEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
+
 function requireAdmin(req, res, next) {
   const token = req.headers["x-admin-token"];
-  if (token !== ADMIN_PASSWORD) return res.status(401).json({ error: "unauthorized" });
+  if (!safeSecretEqual(token, ADMIN_PASSWORD)) return res.status(401).json({ error: "unauthorized" });
   next();
 }
 
@@ -3016,12 +3029,11 @@ async function fetchCustomSourceItems(feedUrl) {
   const now = Date.now();
   if (cached && now - cached.fetchedAt < CUSTOM_SOURCE_CACHE_TTL_MS) return cached.data;
 
-  const resp = await fetch(feedUrl, {
-    headers: { "User-Agent": "n38-cms/1.0 (+https://news-for-38-year-olds.onrender.com)" },
-    signal: AbortSignal.timeout(8000), // a slow/hanging custom feed must not stall the request that triggered it
+  const resp = await fetchWithSSRFGuard(feedUrl, {
+    timeoutMs: 8000, // a slow/hanging custom feed must not stall the request that triggered it
   });
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-  const xml = await resp.text();
+  const xml = await readTextWithLimit(resp, 2 * 1024 * 1024);
   const parsed = xmlParser.parse(xml);
   const items = extractItems(parsed)
     .filter((it) => it.title && it.link)
@@ -3543,54 +3555,168 @@ const FEED_DISCOVERY_HEAD_SCAN_CAP = 100 * 1024; // bail out after 100KB if no <
 const FEED_DISCOVERY_GUESS_PATHS = ["/feed", "/feed/", "/rss", "/rss/", "/rss.xml", "/atom.xml", "/feed.xml", "/index.xml"]; // Ghost sites use /rss/ and WordPress /feed/, with the trailing slash
 
 function isPrivateOrReservedIP(address) {
-  const version = net.isIP(address);
+  if (typeof address !== "string") return true;
+  const cleaned = address.trim().split("%")[0];
+  const version = net.isIP(cleaned);
   if (version === 4) {
-    const parts = address.split(".").map(Number);
-    if (parts[0] === 0) return true; // "this network"
-    if (parts[0] === 10) return true; // 10.0.0.0/8
-    if (parts[0] === 127) return true; // loopback
-    if (parts[0] === 169 && parts[1] === 254) return true; // link-local
-    if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true; // 172.16.0.0/12
-    if (parts[0] === 192 && parts[1] === 168) return true; // 192.168.0.0/16
+    const parts = cleaned.split(".").map(Number);
+    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+    const [a, b, c] = parts;
+    if (a === 0) return true; // 0.0.0.0/8 "this network"
+    if (a === 10) return true; // 10.0.0.0/8 private
+    if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
+    if (a === 127) return true; // 127.0.0.0/8 loopback
+    if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local / cloud metadata
+    if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 private
+    if (a === 192 && b === 0 && c === 0) return true; // 192.0.0.0/24 IETF protocol assignments
+    if (a === 192 && b === 168) return true; // 192.168.0.0/16 private
+    if (a >= 224) return true; // 224.0.0.0/4 multicast & 240.0.0.0/4 reserved
     return false;
   }
   if (version === 6) {
-    const lower = address.toLowerCase();
-    if (lower === "::1") return true; // loopback
-    if (lower === "::") return true; // unspecified
-    if (lower.startsWith("fe80:")) return true; // link-local
-    if (lower.startsWith("fc") || lower.startsWith("fd")) return true; // unique local, fc00::/7
-    if (lower.startsWith("::ffff:")) {
-      // IPv4-mapped IPv6 — recheck the embedded v4 address
-      const v4 = lower.split(":").pop();
-      if (v4 && v4.includes(".")) return isPrivateOrReservedIP(v4);
+    let lower = cleaned.toLowerCase();
+    // Convert trailing dotted-quad IPv4 (e.g. ::ffff:127.0.0.1) to two hex groups
+    const lastColon = lower.lastIndexOf(":");
+    if (lastColon !== -1 && lower.slice(lastColon + 1).includes(".")) {
+      const v4 = lower.slice(lastColon + 1);
+      if (isPrivateOrReservedIP(v4)) return true;
+      const v4Parts = v4.split(".").map(Number);
+      const hi = ((v4Parts[0] << 8) | v4Parts[1]).toString(16);
+      const lo = ((v4Parts[2] << 8) | v4Parts[3]).toString(16);
+      lower = `${lower.slice(0, lastColon)}:${hi}:${lo}`;
     }
+    // Expand :: to 8 16-bit numeric groups
+    const halves = lower.split("::");
+    if (halves.length > 2) return true;
+    let groups;
+    if (halves.length === 2) {
+      const left = halves[0] ? halves[0].split(":") : [];
+      const right = halves[1] ? halves[1].split(":") : [];
+      const missing = 8 - (left.length + right.length);
+      if (missing < 0) return true;
+      groups = [...left, ...Array(missing).fill("0"), ...right].map((g) => parseInt(g, 16));
+    } else {
+      groups = lower.split(":").map((g) => parseInt(g, 16));
+    }
+    if (groups.length !== 8 || groups.some((g) => !Number.isInteger(g) || g < 0 || g > 0xffff)) return true;
+
+    const allZeroPrefix = groups[0] === 0 && groups[1] === 0 && groups[2] === 0 && groups[3] === 0 && groups[4] === 0;
+    // :: (unspecified) and ::1 (loopback)
+    if (allZeroPrefix && groups[5] === 0 && groups[6] === 0 && (groups[7] === 0 || groups[7] === 1)) return true;
+    // ::ffff:0:0/96 (IPv4-mapped IPv6, covers both dotted and hex forms)
+    if (allZeroPrefix && groups[5] === 0xffff) {
+      const a = (groups[6] >> 8) & 0xff;
+      const b = groups[6] & 0xff;
+      const c = (groups[7] >> 8) & 0xff;
+      const d = groups[7] & 0xff;
+      return isPrivateOrReservedIP(`${a}.${b}.${c}.${d}`);
+    }
+    // fc00::/7 (unique local)
+    if ((groups[0] & 0xfe00) === 0xfc00) return true;
+    // fe80::/10 (link-local)
+    if ((groups[0] & 0xffc0) === 0xfe80) return true;
+    // ff00::/8 (multicast)
+    if ((groups[0] & 0xff00) === 0xff00) return true;
     return false;
   }
-  return true; // couldn't parse — block rather than risk it
+  return true; // fail closed on unparseable addresses
 }
 
+const SSRF_MAX_REDIRECTS = 5;
+
 // Resolves the hostname first and rejects anything pointed at a private/
-// loopback/link-local range BEFORE fetching, so this can't be used to probe
-// Render's own internal network or other services on the same host.
-async function fetchWithSSRFGuard(url, { timeoutMs = FEED_DISCOVERY_TIMEOUT_MS, userAgent = "n38-cms/1.0 (+https://news-for-38-year-olds.onrender.com)" } = {}) {
-  const parsed = new URL(url);
-  if (!/^https?:$/.test(parsed.protocol)) throw new Error("Only http/https URLs are supported.");
+// loopback/link-local/CGNAT/metadata range BEFORE fetching, validating each
+// redirect hop manually up to SSRF_MAX_REDIRECTS hops.
+async function fetchWithSSRFGuard(url, { timeoutMs = FEED_DISCOVERY_TIMEOUT_MS, userAgent = "n38-cms/1.0 (+https://news-for-38-year-olds.onrender.com)", headers = {} } = {}) {
+  let currentUrl = url;
+  const deadline = Date.now() + timeoutMs;
 
-  let addresses;
+  for (let hop = 0; hop <= SSRF_MAX_REDIRECTS; hop++) {
+    let parsed;
+    try {
+      parsed = new URL(currentUrl);
+    } catch {
+      throw new Error("Invalid URL.");
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new Error("Only http/https URLs are supported.");
+    }
+
+    const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (
+      !hostname ||
+      hostname === "localhost" ||
+      hostname.endsWith(".localhost") ||
+      hostname.endsWith(".internal")
+    ) {
+      throw new Error("That host isn't reachable.");
+    }
+
+    if (net.isIP(hostname.split("%")[0])) {
+      if (isPrivateOrReservedIP(hostname)) {
+        throw new Error("That host isn't reachable.");
+      }
+    } else {
+      let addresses;
+      try {
+        addresses = await dns.lookup(hostname, { all: true });
+      } catch {
+        throw new Error("Couldn't resolve that host.");
+      }
+      if (!addresses || addresses.length === 0 || addresses.some((a) => isPrivateOrReservedIP(a.address))) {
+        throw new Error("That host isn't reachable.");
+      }
+    }
+
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) throw new Error("Request timed out.");
+
+    const reqHeaders = { "User-Agent": userAgent, ...headers };
+    const resp = await fetch(currentUrl, {
+      headers: reqHeaders,
+      redirect: "manual",
+      signal: AbortSignal.timeout(remainingMs),
+    });
+
+    if (resp.status >= 300 && resp.status < 400) {
+      const location = resp.headers.get("location");
+      if (!location) throw new Error("Redirect missing Location header.");
+      try { resp.body?.cancel(); } catch {}
+      if (hop === SSRF_MAX_REDIRECTS) throw new Error("Too many redirects.");
+      currentUrl = new URL(location, currentUrl).toString();
+      continue;
+    }
+
+    return resp;
+  }
+
+  throw new Error("Too many redirects.");
+}
+
+// Reads at most maxBytes from a fetch Response body as UTF-8 text.
+async function readTextWithLimit(resp, maxBytes) {
+  if (!resp?.body) return "";
+  const reader = resp.body.getReader();
+  const chunks = [];
+  let total = 0;
   try {
-    addresses = await dns.lookup(parsed.hostname, { all: true });
-  } catch {
-    throw new Error("Couldn't resolve that host.");
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const chunk = Buffer.from(value);
+      const remaining = maxBytes - total;
+      if (chunk.length >= remaining) {
+        if (remaining > 0) chunks.push(chunk.subarray(0, remaining));
+        reader.cancel().catch(() => {});
+        break;
+      }
+      chunks.push(chunk);
+      total += chunk.length;
+    }
+  } finally {
+    try { reader.releaseLock(); } catch {}
   }
-  if (addresses.length === 0 || addresses.some((a) => isPrivateOrReservedIP(a.address))) {
-    throw new Error("That host isn't reachable.");
-  }
-
-  return fetch(url, {
-    headers: { "User-Agent": userAgent },
-    signal: AbortSignal.timeout(timeoutMs),
-  });
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 // Reads at most `capBytes` off a fetch Response body — enough to find
@@ -6085,7 +6211,7 @@ app.post("/api/admin/mixes/:slug/featured-move", requireAdmin, async (req, res) 
 
 app.post("/api/login", (req, res) => {
   const { password } = req.body || {};
-  if (password === ADMIN_PASSWORD) return res.json({ ok: true, token: ADMIN_PASSWORD });
+  if (safeSecretEqual(password, ADMIN_PASSWORD)) return res.json({ ok: true, token: ADMIN_PASSWORD });
   res.status(401).json({ ok: false });
 });
 
@@ -6544,26 +6670,17 @@ async function detectPaywallStatus(url) {
 
   let status = "none";
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
-    let html;
-    try {
-      const upstream = await fetch(url, {
-        signal: controller.signal,
-        redirect: "follow",
-        headers: {
-          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
-          "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-          "Accept-Language": "en-US,en;q=0.9",
-          "Referer": "https://www.google.com/",
-        },
-      });
-      if (!upstream.ok) throw new Error(`Upstream returned ${upstream.status}`);
-      html = await upstream.text();
-    } finally {
-      clearTimeout(timer);
-    }
-    if (html.length > PAYWALL_CHECK_MAX_BYTES) html = html.slice(0, PAYWALL_CHECK_MAX_BYTES);
+    const upstream = await fetchWithSSRFGuard(url, {
+      timeoutMs: 8000,
+      userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+      headers: {
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Referer": "https://www.google.com/",
+      },
+    });
+    if (!upstream.ok) throw new Error(`Upstream returned ${upstream.status}`);
+    const html = await readTextWithLimit(upstream, PAYWALL_CHECK_MAX_BYTES);
 
     const freeMatch = html.match(/"isAccessibleForFree"\s*:\s*"?(true|false)"?/i);
     if (freeMatch) {
@@ -6624,6 +6741,7 @@ app.get("/api/sources", async (req, res) => {
 // N readers opening the same article only trigger one fetch. Fails
 // soft: on any error the frontend falls back to "open the original".
 const READER_CACHE_TTL_MS = 20 * 60 * 1000;
+const READER_CACHE_MAX_ENTRIES = 200;
 const readerCache = new Map(); // url -> { data, ts }
 const READER_MAX_HTML_BYTES = 3 * 1024 * 1024; // 3MB cap, some pages are huge
 
@@ -6631,36 +6749,27 @@ async function fetchReaderArticle(url) {
   const cached = readerCache.get(url);
   if (cached && Date.now() - cached.ts < READER_CACHE_TTL_MS) return cached.data;
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10000);
-  let html;
-  try {
-    const upstream = await fetch(url, {
-      signal: controller.signal,
-      redirect: "follow",
-      headers: {
-        // A real browser UA + headers, not a self-declared bot string —
-        // fixes the sites that reject purely on a bare/robotic UA.
-        // Sites running real bot-management (Cloudflare/Akamai/
-        // PerimeterX) will still block this regardless — no header
-        // combination fakes their JS-challenge/fingerprint checks from
-        // a plain server-side fetch. That's a hard ceiling, not
-        // something to keep tuning headers against.
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language": "en-US,en;q=0.9",
-        // A Google referrer lets some paywalled sites' "first click
-        // free"-style JS through even though it won't touch real bot
-        // management — cheap to include, occasionally helps.
-        "Referer": "https://www.google.com/",
-      },
-    });
-    if (!upstream.ok) throw new Error(`Upstream returned ${upstream.status}`);
-    html = await upstream.text();
-  } finally {
-    clearTimeout(timer);
-  }
-  if (html.length > READER_MAX_HTML_BYTES) html = html.slice(0, READER_MAX_HTML_BYTES);
+  const upstream = await fetchWithSSRFGuard(url, {
+    timeoutMs: 10000,
+    userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+    headers: {
+      // A real browser UA + headers, not a self-declared bot string —
+      // fixes the sites that reject purely on a bare/robotic UA.
+      // Sites running real bot-management (Cloudflare/Akamai/
+      // PerimeterX) will still block this regardless — no header
+      // combination fakes their JS-challenge/fingerprint checks from
+      // a plain server-side fetch. That's a hard ceiling, not
+      // something to keep tuning headers against.
+      "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      "Accept-Language": "en-US,en;q=0.9",
+      // A Google referrer lets some paywalled sites' "first click
+      // free"-style JS through even though it won't touch real bot
+      // management — cheap to include, occasionally helps.
+      "Referer": "https://www.google.com/",
+    },
+  });
+  if (!upstream.ok) throw new Error(`Upstream returned ${upstream.status}`);
+  const html = await readTextWithLimit(upstream, READER_MAX_HTML_BYTES);
 
   // Bail early on an obvious bot-challenge/interstitial page rather than
   // running Readability against it — it'll never contain real article
@@ -6693,6 +6802,9 @@ async function fetchReaderArticle(url) {
     byline: article.byline || "",
     html: cleanHtml,
   };
+  if (!readerCache.has(url) && readerCache.size >= READER_CACHE_MAX_ENTRIES) {
+    readerCache.delete(readerCache.keys().next().value);
+  }
   readerCache.set(url, { data, ts: Date.now() });
   return data;
 }
@@ -7573,12 +7685,9 @@ app.post("/api/feeds/suggest", async (req, res) => {
   // YouTube channel suggest flow and the custom-sources RSS validation.
   if (feedUrl) {
     try {
-      const resp = await fetch(feedUrl, {
-        headers: { "User-Agent": "n38-cms/1.0 (+https://news-for-38-year-olds.onrender.com)" },
-        signal: AbortSignal.timeout(8000),
-      });
+      const resp = await fetchWithSSRFGuard(feedUrl, { timeoutMs: 8000 });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const xml = await resp.text();
+      const xml = await readTextWithLimit(resp, 2 * 1024 * 1024);
       const parsed = xmlParser.parse(xml);
       const items = extractItems(parsed).filter((it) => it.title && it.link);
       if (items.length === 0) throw new Error("no items found");
@@ -7606,8 +7715,17 @@ app.post("/api/feeds/suggest", async (req, res) => {
 app.get("/go/:id", async (req, res) => {
   const row = await dbGet(`SELECT link FROM dispatches WHERE id = ?`, [req.params.id]);
   if (!row) return res.status(404).send("Not found");
+  let target;
+  try {
+    target = new URL(row.link);
+  } catch {
+    return res.status(400).send("Invalid redirect URL");
+  }
+  if (target.protocol !== "http:" && target.protocol !== "https:") {
+    return res.status(400).send("Invalid redirect URL");
+  }
   await dbRun(`INSERT INTO clicks (dispatch_id) VALUES (?)`, [req.params.id]);
-  res.redirect(302, row.link);
+  res.redirect(302, target.toString());
 });
 
 app.post("/api/track-view", async (req, res) => {
