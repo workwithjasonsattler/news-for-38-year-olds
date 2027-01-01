@@ -1,12 +1,56 @@
 // SOURCE! Top Stories widget, LARGE only. Built from scratch from spec v7 (Dec 20, 2026).
-// SwiftUI, iOS 16+. Fetches the public list itself; no account, no shared storage.
+// SwiftUI, iOS 17+ (Edit Widget setting uses App Intents). Fetches the public list itself; no account, no shared storage.
 // Layout: 14 header-top, 30 header, 144 featured, 81 row, 81 row, 17 footer, 14 bottom.
 // Side padding 16. Whole rows only: a row that does not fit is dropped, never clipped.
 
 import WidgetKit
 import SwiftUI
+import AppIntents
 
-private let endpoint = URL(string: "https://news-for-38-year-olds.onrender.com/api/widget/top?n=8")!
+// TEMPORARY: the Railway copy. Change to your own web address before releasing to the stores.
+private let server = "https://news-for-38-year-olds-production.up.railway.app"
+private let endpoint = URL(string: server + "/api/widget/top?n=8")!
+
+private func topURL(_ always: String) -> URL {
+    var c = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)!
+    if !always.isEmpty { c.queryItems?.append(URLQueryItem(name: "always", value: always)) }
+    return c.url ?? endpoint
+}
+
+/// "ProPublica — Health Care" counts as ProPublica.
+private func publisher(_ outlet: String) -> String {
+    (outlet.components(separatedBy: " \u{2014} ").first ?? outlet).lowercased()
+}
+
+// MARK: - Edit Widget setting
+
+private struct SourceName: Decodable { let outlet: String? }
+
+struct SourceOptions: DynamicOptionsProvider {
+    func results() async throws -> [String] {
+        var req = URLRequest(url: URL(string: server + "/api/sources")!)
+        req.timeoutInterval = 10
+        let (data, _) = try await URLSession.shared.data(for: req)
+        let rows = try JSONDecoder().decode([SourceName].self, from: data)
+        var seen = Set<String>()
+        var names = ["None"]
+        for r in rows {
+            let n = (r.outlet ?? "").components(separatedBy: " \u{2014} ").first ?? ""
+            if !n.isEmpty && seen.insert(n.lowercased()).inserted { names.append(n) }
+        }
+        return names
+    }
+}
+
+struct TopStoriesIntent: WidgetConfigurationIntent {
+    static var title: LocalizedStringResource = "Top Stories"
+    static var description = IntentDescription("Choose a source to always include on the large sizes.")
+
+    @Parameter(title: "Always include", optionsProvider: SourceOptions())
+    var source: String?
+
+    var always: String { (source == nil || source == "None") ? "" : source! }
+}
 
 // MARK: - Layout constants (change here, nowhere else)
 
@@ -83,6 +127,7 @@ struct APITop: Decodable {
     let fallback: Bool?
     let labels: APILabels?
     let stories: [APIStory]
+    let pinned: APIStory?
 }
 
 struct Story: Identifiable, Codable {
@@ -99,6 +144,7 @@ struct Snapshot: Codable {
     var title: String
     var rule: String
     var stories: [Story]
+    var pinned: Story? = nil     // the "Always include" source's newest story
 }
 
 enum EntryState { case stories, empty, offlineNoCache }
@@ -114,15 +160,16 @@ struct SourceEntry: TimelineEntry {
 // MARK: - Own storage (last good list survives offline)
 
 private enum Store {
-    static var dir: URL {
+    static func dir(_ key: String) -> URL {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        let d = base.appendingPathComponent("top-stories-widget", isDirectory: true)
+        let safe = String(key.lowercased().filter { $0.isLetter || $0.isNumber })
+        let d = base.appendingPathComponent("top-stories-widget-" + safe, isDirectory: true)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
     }
-    static var json: URL { dir.appendingPathComponent("last.json") }
-
-    static func save(_ s: Snapshot, images: [String: Data]) {
+    static func save(_ s: Snapshot, images: [String: Data], key: String) {
+        let dir = self.dir(key)
+        let json = dir.appendingPathComponent("last.json")
         // Replace the old pictures with the new ones.
         if let old = try? FileManager.default.contentsOfDirectory(atPath: dir.path) {
             for f in old where f.hasSuffix(".jpg") || f.hasSuffix(".png") { try? FileManager.default.removeItem(at: dir.appendingPathComponent(f)) }
@@ -131,10 +178,12 @@ private enum Store {
         if let data = try? JSONEncoder().encode(s) { try? data.write(to: json) }
     }
 
-    static func load() -> (Snapshot, [String: UIImage])? {
+    static func load(_ key: String) -> (Snapshot, [String: UIImage])? {
+        let dir = self.dir(key)
+        let json = dir.appendingPathComponent("last.json")
         guard let data = try? Data(contentsOf: json), let s = try? JSONDecoder().decode(Snapshot.self, from: data) else { return nil }
         var imgs: [String: UIImage] = [:]
-        for st in s.stories {
+        for st in s.stories + [s.pinned].compactMap({ $0 }) {
             if let f = st.imageFile, let d = try? Data(contentsOf: dir.appendingPathComponent(f)), let i = UIImage(data: d) { imgs[f] = i }
         }
         return (s, imgs)
@@ -188,9 +237,9 @@ private func fetchImageData(_ urlString: String?, timeout: TimeInterval = 10) as
 }
 
 /// Returns a fresh snapshot (and its picture data), or nil if the list could not be fetched.
-private func fetchFresh(timeout: TimeInterval = 15) async -> (Snapshot, [String: Data])? {
+private func fetchFresh(always: String, timeout: TimeInterval = 15) async -> (Snapshot, [String: Data])? {
     do {
-        var req = URLRequest(url: endpoint)
+        var req = URLRequest(url: topURL(always))
         req.timeoutInterval = timeout
         let (data, resp) = try await URLSession.shared.data(for: req)
         guard (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
@@ -202,7 +251,8 @@ private func fetchFresh(timeout: TimeInterval = 15) async -> (Snapshot, [String:
 
         // Pictures are fetched side by side so a slow one does not hold up the others.
         // Order of fallback: the story's own photo, then the outlet's logo, then (in the view) an initials tile.
-        let list = Array(picks)
+        var list = Array(picks)
+        if let p = top.pinned { list.append(p) }   // fetched with the others, then set aside
         var fetched: [Int: (Data, Bool)] = [:]     // (data, isLogo)
         await withTaskGroup(of: (Int, Data?, Bool).self) { group in
             for (i, s) in list.enumerated() {
@@ -225,10 +275,11 @@ private func fetchFresh(timeout: TimeInterval = 15) async -> (Snapshot, [String:
             stories.append(Story(id: s.group_id ?? s.id, headline: s.headline, outlet: s.outlet,
                                  published: parseDate(s.date), others: max(0, s.other_sources ?? 0), imageFile: file))
         }
+        let pinned: Story? = top.pinned == nil ? nil : stories.removeLast()
         let fb = top.fallback ?? false
         let title = clean(fb ? top.labels?.fallback_title : top.labels?.title, bundledTitle)
         let rule = clean(fb ? top.labels?.fallback_sub : top.labels?.normal, bundledRule)
-        return (Snapshot(fetchedAt: Date(), title: title, rule: rule, stories: stories), imgs)
+        return (Snapshot(fetchedAt: Date(), title: title, rule: rule, stories: stories, pinned: pinned), imgs)
     } catch {
         return nil
     }
@@ -305,49 +356,44 @@ private func sampleEntryWithPhotos() async -> SourceEntry {
 
 // MARK: - Provider
 
-struct Provider: TimelineProvider {
+struct Provider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> SourceEntry { sampleEntry(placeholder: true) }
 
-    func getSnapshot(in context: Context, completion: @escaping (SourceEntry) -> Void) {
+    func snapshot(for configuration: TopStoriesIntent, in context: Context) async -> SourceEntry {
+        let key = configuration.always
         if context.isPreview {
-            // Add Widget gallery: show what the widget really shows today. Short timeout, then the last
-            // saved list, and only then the bundled sample.
-            Task {
-                let now = Date()
-                if let (fresh, data) = await fetchFresh(timeout: 3), !fresh.stories.isEmpty {
-                    completion(SourceEntry(date: now, snapshot: fresh, images: uiImages(data), state: .stories))
-                } else if let (cached, imgs) = Store.load(), !cached.stories.isEmpty {
-                    completion(SourceEntry(date: now, snapshot: cached, images: imgs, state: .stories))
-                } else {
-                    completion(await sampleEntryWithPhotos())
-                }
+            // Add Widget gallery: today's real list, then the last saved one, then the bundled sample.
+            let now = Date()
+            if let (fresh, data) = await fetchFresh(always: key, timeout: 3), !fresh.stories.isEmpty {
+                return SourceEntry(date: now, snapshot: fresh, images: uiImages(data), state: .stories)
             }
-            return
+            if let (cached, imgs) = Store.load(key), !cached.stories.isEmpty {
+                return SourceEntry(date: now, snapshot: cached, images: imgs, state: .stories)
+            }
+            return await sampleEntryWithPhotos()
         }
-        Task { completion(await makeEntries(at: Date()).first ?? sampleEntry()) }
+        return await makeEntries(at: Date(), always: key).first ?? sampleEntry()
     }
 
-    func getTimeline(in context: Context, completion: @escaping (Timeline<SourceEntry>) -> Void) {
-        Task {
-            let now = Date()
-            let entries = await makeEntries(at: now)
-            // Reload in 30 minutes when it worked, sooner when offline with nothing to show.
-            let failed = entries.first?.state == .offlineNoCache
-            completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(failed ? 10 * 60 : 30 * 60))))
-        }
+    func timeline(for configuration: TopStoriesIntent, in context: Context) async -> Timeline<SourceEntry> {
+        let now = Date()
+        let entries = await makeEntries(at: now, always: configuration.always)
+        // Reload in 30 minutes when it worked, sooner when offline with nothing to show.
+        let failed = entries.first?.state == .offlineNoCache
+        return Timeline(entries: entries, policy: .after(now.addingTimeInterval(failed ? 10 * 60 : 30 * 60)))
     }
 
     /// Several entries 10 minutes apart so the ages ("33m") stay right between fetches.
-    private func makeEntries(at now: Date) async -> [SourceEntry] {
+    private func makeEntries(at now: Date, always: String) async -> [SourceEntry] {
         var snap: Snapshot
         var images: [String: UIImage]
         var state: EntryState = .stories
 
-        if let (fresh, data) = await fetchFresh() {
-            Store.save(fresh, images: data)
+        if let (fresh, data) = await fetchFresh(always: always) {
+            Store.save(fresh, images: data, key: always)
             snap = fresh
             images = uiImages(data)
-        } else if let (cached, imgs) = Store.load() {
+        } else if let (cached, imgs) = Store.load(always) {
             snap = cached           // offline: keep the last list and its Updated time
             images = imgs
         } else {
@@ -589,9 +635,10 @@ private func messageLines(_ state: EntryState) -> (String, String) {
                     : ("Can't reach SOURCE! right now.", "Open SOURCE! to try again.")
 }
 
-private func footerText(_ e: SourceEntry) -> String {
+private func footerText(_ e: SourceEntry, plus: String? = nil) -> String {
     if e.state == .offlineNoCache { return "Not updated yet" }
-    return "\(e.snapshot.rule) \u{00B7} \(updatedText(e.snapshot.fetchedAt, now: e.date))"
+    let rule = plus.map { "Top stories, plus \($0)" } ?? e.snapshot.rule
+    return "\(rule) \u{00B7} \(updatedText(e.snapshot.fetchedAt, now: e.date))"
 }
 
 // MARK: Large: the lead story is the point; two compact stories under it
@@ -643,7 +690,14 @@ struct LargeView: View {
             let s = entry.snapshot
             let now = entry.date
             let plan = Self.plan(count: min(maxStories, s.stories.count), space: avail, xl: xl)
-            let shown = Array(s.stories.prefix(plan.n))
+            // "Always include": if that source isn't already showing, it takes the last spot. The lead stays.
+            var list = Array(s.stories.prefix(plan.n))
+            var added: String? = nil
+            if let p = s.pinned, list.count > 1, !list.contains(where: { publisher($0.outlet) == publisher(p.outlet) }) {
+                list[list.count - 1] = p
+                added = p.outlet.components(separatedBy: " \u{2014} ").first
+            }
+            let shown = list
 
             VStack(spacing: 0) {
                 Link(destination: readURL) { Header(title: s.title) }
@@ -666,7 +720,7 @@ struct LargeView: View {
                 }
 
                 Spacer(minLength: L.footerGap)
-                Footer(text: footerText(entry))
+                Footer(text: footerText(entry, plus: added))
                     .padding(.bottom, L.bottom)
             }
             .padding(.horizontal, L.side)
@@ -852,10 +906,10 @@ extension WidgetConfiguration {
 }
 
 struct SourceTopStoriesWidget: Widget {
-    // New kind (three sizes now): remove the old test widget and add this one.
-    let kind = "SourceTopStories2"
+    // New kind (has an Edit Widget setting now): remove the old test widget and add this one.
+    let kind = "SourceTopStories3"
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: kind, provider: Provider()) { entry in
+        AppIntentConfiguration(kind: kind, intent: TopStoriesIntent.self, provider: Provider()) { entry in
             EntryView(entry: entry)
         }
         .configurationDisplayName("Top Stories")

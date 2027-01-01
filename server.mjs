@@ -25,7 +25,7 @@ import sanitizeHtml from "sanitize-html";
 import { Resvg } from "@resvg/resvg-js";
 import dns from "node:dns/promises";
 import net from "node:net";
-import { buildWidgetTop, countWidgetNew, WIDGET_LABELS } from "./widget-top.mjs";
+import { buildWidgetTop, countWidgetNew, pickAlwaysStory, WIDGET_LABELS } from "./widget-top.mjs";
 import sharp from "sharp";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -6316,6 +6316,19 @@ app.get("/api/widget/top", async (req, res) => {
     const base = widgetBase(req);
     const n = Math.min(8, Math.max(1, parseInt(req.query.n, 10) || 3));
     const body = { ...widgetTopCache.body, stories: widgetTopCache.body.stories.slice(0, n).map(s => ({ ...s, thumb: s.thumb ? base + s.thumb : null, hero: s.hero ? base + s.hero : null })) };
+    // ?always=ProPublica: that source's newest story, sent separately so the big
+    // widget sizes can give it a spot. Not part of the shared cached answer.
+    const always = String(req.query.always || "").slice(0, 80);
+    if (always) {
+      const pick = pickAlwaysStory(await getWireBaseRows(), always, { defaultMutes: SERVER_DEFAULT_MUTES });
+      body.pinned = null;
+      if (pick) {
+        const { image, ...rest } = pick;
+        const ok = widgetPictureOk(image);
+        if (ok) widgetTopCache.imageById.set(pick.id, image);
+        body.pinned = { ...rest, thumb: ok ? `${base}/api/widget/thumb/${encodeURIComponent(pick.id)}.jpg` : null, hero: null };
+      }
+    }
     res.set("Cache-Control", "public, max-age=300");
     res.json(body);
   } catch (e) {

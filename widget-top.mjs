@@ -124,6 +124,30 @@ export function buildWidgetTop(rows, { now = Date.now(), max = 5, defaultMutes =
   return { rule: WIDGET_FALLBACK_RULE, fallback: true, stories: newest };
 }
 
+// "Always include": the newest story from one source the reader picked, from the
+// same pool and time window as Top Stories. "ProPublica" also matches desks named
+// "ProPublica — Health Care". Returns null when there is nothing new enough.
+export function pickAlwaysStory(rows, name, { now = Date.now(), defaultMutes = [], windowMs = 24 * 3600 * 1000 } = {}) {
+  const want = String(name || "").trim().toLowerCase();
+  if (!want) return null;
+  const cutoff = now - windowMs;
+  let best = null;
+  for (const d of rows) {
+    const outlet = String(d.outlet || d.source || "").trim().toLowerCase();
+    if (outlet !== want && !outlet.startsWith(want + " \u2014 ")) continue;
+    if (!isClusterable(d) || mutedBy(defaultMutes, d)) continue;
+    const t = new Date(d.date || 0).getTime();
+    if (t < cutoff) continue;
+    if (!best || t > new Date(best.date).getTime()) best = d;
+  }
+  return best && {
+    id: String(best.id), group_id: String(best.id), other_sources: 0, also: [],
+    headline: String(best.headline || best.title || ""),
+    outlet: String(best.outlet || best.source || "").trim(),
+    link: best.link || null, date: best.date || null, image: best.image_url || null,
+  };
+}
+
 // Count of stories newer than `since` (ms since epoch) for the Lock Screen glass.
 // Same pool rules as the list: not Bluesky/YouTube, default mutes applied, last 48
 // hours at most. Capped at 99 for display; the real number is never shown.
