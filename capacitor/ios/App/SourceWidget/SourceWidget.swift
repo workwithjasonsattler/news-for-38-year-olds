@@ -635,6 +635,17 @@ private func messageLines(_ state: EntryState) -> (String, String) {
                     : ("Can't reach SOURCE! right now.", "Open SOURCE! to try again.")
 }
 
+/// "Always include": if that source isn't already showing, it takes the last spot. The lead stays.
+/// Kept outside the view body, because a ViewBuilder can't hold this kind of statement.
+private func withPinned(_ stories: [Story], pinned: Story?) -> ([Story], String?) {
+    guard let p = pinned, stories.count > 1,
+          !stories.contains(where: { publisher($0.outlet) == publisher(p.outlet) })
+    else { return (stories, nil) }
+    var list = stories
+    list[list.count - 1] = p
+    return (list, p.outlet.components(separatedBy: " \u{2014} ").first)
+}
+
 private func footerText(_ e: SourceEntry, plus: String? = nil) -> String {
     if e.state == .offlineNoCache { return "Not updated yet" }
     let rule = plus.map { "Top stories, plus \($0)" } ?? e.snapshot.rule
@@ -690,14 +701,8 @@ struct LargeView: View {
             let s = entry.snapshot
             let now = entry.date
             let plan = Self.plan(count: min(maxStories, s.stories.count), space: avail, xl: xl)
-            // "Always include": if that source isn't already showing, it takes the last spot. The lead stays.
-            var list = Array(s.stories.prefix(plan.n))
-            var added: String? = nil
-            if let p = s.pinned, list.count > 1, !list.contains(where: { publisher($0.outlet) == publisher(p.outlet) }) {
-                list[list.count - 1] = p
-                added = p.outlet.components(separatedBy: " \u{2014} ").first
-            }
-            let shown = list
+            // "Always include" may take the last spot (see withPinned).
+            let (shown, added) = withPinned(Array(s.stories.prefix(plan.n)), pinned: s.pinned)
 
             VStack(spacing: 0) {
                 Link(destination: readURL) { Header(title: s.title) }
