@@ -7,8 +7,8 @@ import WidgetKit
 import SwiftUI
 import AppIntents
 
-// TEMPORARY: the Railway copy. Change to your own web address before releasing to the stores.
-private let server = "https://news-for-38-year-olds-production.up.railway.app"
+// Our own domain, so the host can change without a new app build.
+private let server = "https://app.newsfor38yearolds.com"
 private let endpoint = URL(string: server + "/api/widget/top?n=8")!
 
 private func topURL(_ always: String) -> URL {
@@ -229,7 +229,7 @@ private func fetchImageData(_ urlString: String?, timeout: TimeInterval = 10) as
     guard let t = urlString, let u = URL(string: t) else { return nil }
     var r = URLRequest(url: u)
     r.timeoutInterval = timeout
-    r.setValue("SOURCE-widget/1.0 (https://news-for-38-year-olds.onrender.com; lolgopstudios@gmail.com)", forHTTPHeaderField: "User-Agent")
+    r.setValue("SOURCE-widget/1.0 (https://app.newsfor38yearolds.com; lolgopstudios@gmail.com)", forHTTPHeaderField: "User-Agent")
     guard let (d, resp) = try? await URLSession.shared.data(for: r),
           (resp as? HTTPURLResponse)?.statusCode == 200,
           UIImage(data: d) != nil else { return nil }

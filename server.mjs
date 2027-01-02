@@ -1946,7 +1946,7 @@ async function bskyPostsLinking(link) {
   for (const host of TALK_HOSTS) {
     try {
       const url = `${host}/xrpc/app.bsky.feed.searchPosts?q=${encodeURIComponent("*")}&url=${encodeURIComponent(link)}&sort=latest&limit=40`;
-      const r = await fetch(url, { headers: { accept: "application/json", "user-agent": "SOURCE-news-reader/1.0 (+https://news-for-38-year-olds.onrender.com)" }, signal: AbortSignal.timeout(8000) });
+      const r = await fetch(url, { headers: { accept: "application/json", "user-agent": "SOURCE-news-reader/1.0 (+https://app.newsfor38yearolds.com)" }, signal: AbortSignal.timeout(8000) });
       if (!r.ok) { lastErr = new Error(`search ${r.status}`); continue; }
       const j = await r.json();
       return Array.isArray(j.posts) ? j.posts : [];
@@ -3299,7 +3299,7 @@ async function fetchYoutubeChannelFeed(channelId) {
   const cached = youtubeChannelFeedCache.get(channelId);
   if (cached && Date.now() - cached.fetchedAt < VIDEO_CHANNEL_CACHE_TTL_MS) return cached.data;
   const resp = await fetch(youtubeRssUrl(channelId), {
-    headers: { "User-Agent": "n38-cms/1.0 (+https://news-for-38-year-olds.onrender.com)" },
+    headers: { "User-Agent": "n38-cms/1.0 (+https://app.newsfor38yearolds.com)" },
     signal: AbortSignal.timeout(8000),
   });
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
@@ -3627,7 +3627,7 @@ const SSRF_MAX_REDIRECTS = 5;
 // Resolves the hostname first and rejects anything pointed at a private/
 // loopback/link-local/CGNAT/metadata range BEFORE fetching, validating each
 // redirect hop manually up to SSRF_MAX_REDIRECTS hops.
-async function fetchWithSSRFGuard(url, { timeoutMs = FEED_DISCOVERY_TIMEOUT_MS, userAgent = "n38-cms/1.0 (+https://news-for-38-year-olds.onrender.com)", headers = {} } = {}) {
+async function fetchWithSSRFGuard(url, { timeoutMs = FEED_DISCOVERY_TIMEOUT_MS, userAgent = "n38-cms/1.0 (+https://app.newsfor38yearolds.com)", headers = {} } = {}) {
   let currentUrl = url;
   const deadline = Date.now() + timeoutMs;
 
@@ -4732,7 +4732,7 @@ const BLUESKY_THUMB_MAX_BYTES = 950000; // Bluesky's external-embed thumb cap is
 async function fetchOgImage(pageUrl) {
   try {
     const resp = await fetch(pageUrl, {
-      headers: { "User-Agent": "Mozilla/5.0 (compatible; N38Bot/1.0; +https://news-for-38-year-olds.onrender.com)" },
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; N38Bot/1.0; +https://app.newsfor38yearolds.com)" },
       signal: AbortSignal.timeout(OG_IMAGE_FETCH_TIMEOUT_MS),
     });
     if (!resp.ok) return null;
@@ -7184,7 +7184,7 @@ const simpleFeedCache = Object.fromEntries(
 );
 
 async function fetchSimpleFeed(url, max) {
-  const r = await fetch(url, { headers: { "User-Agent": "n38-cms/1.0 (+https://news-for-38-year-olds.onrender.com)" } });
+  const r = await fetch(url, { headers: { "User-Agent": "n38-cms/1.0 (+https://app.newsfor38yearolds.com)" } });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   const xml = await r.text();
   const parsed = xmlParser.parse(xml);
@@ -7232,7 +7232,7 @@ const GAS_PRICE_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 let gasPriceCache = { price: null, fetchedAt: 0 };
 
 async function fetchNationalGasPrice() {
-  const r = await fetch(GAS_PRICE_URL, { headers: { "User-Agent": "Mozilla/5.0 (compatible; n38-cms/1.0; +https://news-for-38-year-olds.onrender.com)" } });
+  const r = await fetch(GAS_PRICE_URL, { headers: { "User-Agent": "Mozilla/5.0 (compatible; n38-cms/1.0; +https://app.newsfor38yearolds.com)" } });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   const html = await r.text();
   const m = html.match(/Today['’]s AAA\s*National Average[\s\S]{0,80}?\$(\d\.\d{2,3})/i);
@@ -7288,7 +7288,7 @@ const CO2_PRE_INDUSTRIAL_PPM = 280;
 let co2Cache = { ppm: null, fetchedAt: 0 };
 
 async function fetchCO2Ppm() {
-  const r = await fetch(CO2_URL, { headers: { "User-Agent": "Mozilla/5.0 (compatible; n38-cms/1.0; +https://news-for-38-year-olds.onrender.com)" } });
+  const r = await fetch(CO2_URL, { headers: { "User-Agent": "Mozilla/5.0 (compatible; n38-cms/1.0; +https://app.newsfor38yearolds.com)" } });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   const text = await r.text();
   const lines = text.split("\n").map(l => l.trim()).filter(l => l && !l.startsWith("#"));
@@ -7324,7 +7324,7 @@ const TEMP_ANOMALY_URL = "https://data.giss.nasa.gov/gistemp/tabledata_v4/GLB.Ts
 let tempAnomalyCache = { anomaly: null, fetchedAt: 0 };
 
 async function fetchTempAnomaly() {
-  const r = await fetch(TEMP_ANOMALY_URL, { headers: { "User-Agent": "Mozilla/5.0 (compatible; n38-cms/1.0; +https://news-for-38-year-olds.onrender.com)" } });
+  const r = await fetch(TEMP_ANOMALY_URL, { headers: { "User-Agent": "Mozilla/5.0 (compatible; n38-cms/1.0; +https://app.newsfor38yearolds.com)" } });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   const text = await r.text();
   const lines = text.split("\n").map(l => l.trim()).filter(Boolean);
@@ -7364,7 +7364,7 @@ const SEA_ICE_URL = "https://noaadata.apps.nsidc.org/NOAA/G02135/north/daily/dat
 let seaIceCache = { extent: null, fetchedAt: 0 };
 
 async function fetchSeaIceExtent() {
-  const r = await fetch(SEA_ICE_URL, { headers: { "User-Agent": "Mozilla/5.0 (compatible; n38-cms/1.0; +https://news-for-38-year-olds.onrender.com)" } });
+  const r = await fetch(SEA_ICE_URL, { headers: { "User-Agent": "Mozilla/5.0 (compatible; n38-cms/1.0; +https://app.newsfor38yearolds.com)" } });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   const text = await r.text();
   const lines = text.split("\n").map(l => l.trim()).filter(Boolean);
@@ -7403,7 +7403,7 @@ const DISASTER_URL = "https://www.ncei.noaa.gov/access/billions/";
 let disasterCache = { count: null, fetchedAt: 0 };
 
 async function fetchDisasterCount() {
-  const r = await fetch(DISASTER_URL, { headers: { "User-Agent": "Mozilla/5.0 (compatible; n38-cms/1.0; +https://news-for-38-year-olds.onrender.com)" } });
+  const r = await fetch(DISASTER_URL, { headers: { "User-Agent": "Mozilla/5.0 (compatible; n38-cms/1.0; +https://app.newsfor38yearolds.com)" } });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   const html = await r.text();
   const m = html.match(/(\d{1,3})\s*(?:confirmed\s*)?(?:weather\s*(?:and|&)?\s*climate\s*)?(?:billion[\s-]dollar)?\s*disaster[s]?/i);

@@ -39,7 +39,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
                     android:scheme="https"
-                    android:host="news-for-38-year-olds.onrender.com"
+                    android:host="app.newsfor38yearolds.com"
                     android:pathPrefix="/api/auth/verify" />
             </intent-filter>
 

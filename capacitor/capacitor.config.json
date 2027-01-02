@@ -3,7 +3,7 @@
   "appName": "SOURCE!",
   "webDir": "www",
   "server": {
-    "url": "https://news-for-38-year-olds.onrender.com/source/",
+    "url": "https://app.newsfor38yearolds.com/source/",
     "cleartext": false,
     "errorPath": "offline.html"
   },

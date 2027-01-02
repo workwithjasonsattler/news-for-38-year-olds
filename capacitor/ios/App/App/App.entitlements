@@ -4,7 +4,7 @@
 <dict>
 	<key>com.apple.developer.associated-domains</key>
 	<array>
-		<string>applinks:news-for-38-year-olds.onrender.com</string>
+		<string>applinks:app.newsfor38yearolds.com</string>
 	</array>
 </dict>
 </plist>
